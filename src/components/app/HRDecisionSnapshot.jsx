@@ -6,34 +6,34 @@ const DIMENSIONS = [
     key: 'meeting_hours',
     title: 'Koosolekuaeg inimese kohta',
     short: 'Koosolekuaeg',
-    source: 'Outlook',
+    source: 'Kalender',
     description: 'Koosolekutel osalemise tunnid kalendrikasutaja kohta',
   },
   {
     key: 'messages',
     title: 'Sõnumid kokku',
     short: 'Sõnumid',
-    source: 'Teams',
+    source: 'Sõnumid',
     description: 'Mõõdetud sõnumid kokku, mitte sõnumid töötaja kohta',
   },
   {
     key: 'after_hours',
     title: 'Sõnumid väljaspool tööaega',
     short: 'Pärast tööaega',
-    source: 'Teams',
+    source: 'Sõnumid',
     description: 'Väljaspool kokkulepitud tööaega saadetud sõnumite osakaal',
   },
   {
     key: 'focus_time',
     title: 'Vaba kalendriaeg inimese kohta',
     short: 'Vaba kalendriaeg',
-    source: 'Outlook',
+    source: 'Kalender',
     description: 'Pikemad kohtumisteta ajavahemikud, mitte tõend keskendunud tööst',
   },
 ];
 
 function number(value) {
-  return value != null && Number.isFinite(Number(value)) ? Number(value) : null;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 export function formatHRMetric(metric, value = metric?.current) {
@@ -68,13 +68,13 @@ export function buildHRDecisionDimensions(brief) {
   }));
 }
 
-function shortDate(value) {
+function shortDate(value, timeZone) {
   if (!value || !Number.isFinite(new Date(value).getTime())) return '';
   return new Date(value).toLocaleDateString('et-EE', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-    timeZone: 'Europe/Tallinn',
+    timeZone: timeZone || 'Europe/Tallinn',
   });
 }
 
@@ -92,16 +92,56 @@ export default function HRDecisionSnapshot({ brief, showReportLink = true }) {
     metric.changePct != null &&
     number(metric.current) != null &&
     number(metric.previous) != null;
+  const delta = (metric) => {
+    return comparableChange(metric) ? number(metric.current) - number(metric.previous) : null;
+  };
+  const meetingDelta = delta(meeting);
+  const focusDelta = delta(focus);
+  const afterHours = dimensions.find((item) => item.key === 'after_hours')?.metric;
+  const afterHoursDelta = delta(afterHours);
+  const findings = [];
+  if (focusDelta !== null && focusDelta <= -0.5) {
+    findings.push({
+      title: 'Vaba kalendriaega jäi vähem.',
+      detail: `${formatHRMetric(focus, focus.previous)} → ${formatHRMetric(focus)} inimese kohta.`,
+      question: 'Kas kohtumiste paigutus või muud kalendrikohustused on muutunud?',
+      action:
+        'Katsetage kahe nädala jooksul pikemaid kohtumisteta tööplokke. Seejärel võrrelge vaba kalendriaega ja töövälisel ajal suhtlemist.',
+    });
+  }
+  if (meetingDelta !== null && Math.abs(meetingDelta) >= 1) {
+    findings.push({
+      title: meetingDelta > 0 ? 'Koosolekuaeg kasvas.' : 'Koosolekuaeg vähenes.',
+      detail: `${formatHRMetric(meeting, meeting.previous)} → ${formatHRMetric(meeting)}.`,
+      question: 'Kas muutus tulenes töökorraldusest või ajutisest projektietapist?',
+      action:
+        'Vaadake üle korduvate koosolekute eesmärk ja kestus. Võrrelge kahe nädala pärast koosolekuaega ning vaba kalendriaega.',
+    });
+  }
+  if (afterHoursDelta !== null && Math.abs(afterHoursDelta) >= 2) {
+    findings.push({
+      title:
+        afterHoursDelta > 0
+          ? 'Töövälisel ajal saadetud sõnumite osakaal kasvas.'
+          : 'Töövälisel ajal saadetud sõnumite osakaal vähenes.',
+      detail: `${formatHRMetric(afterHours, afterHours.previous)} → ${formatHRMetric(afterHours)}.`,
+      question: 'Kas töövälise suhtluse muutus oli seotud ajutise vajaduse või kokkulepetega?',
+      action: 'Leppige kokku suhtluse ootused ja jälgige näitajat kahe nädala jooksul.',
+    });
+  }
   const conclusion =
-    comparableChange(meeting) &&
-    comparableChange(focus) &&
-    number(meeting.current) > number(meeting.previous) &&
-    number(focus.current) < number(focus.previous)
-      ? 'Koosolekutele kulunud aeg kasvas ja vaba kalendriaega jäi vähem.'
-      : comparableChange(meeting) && number(meeting.current) > number(meeting.previous)
-        ? 'Koosolekutele kulunud aeg kasvas. Muutuse põhjust tuleb kontrollida.'
-        : 'Vaata nädala mõõtmisi ning uuri, millised muutused vajavad selgitust.';
+    meetingDelta !== null && meetingDelta <= -1 && focusDelta !== null && focusDelta <= -0.5
+      ? 'Koosolekuaeg vähenes, kuid vaba kalendriaega jäi samuti vähem.'
+      : findings[0]?.title ||
+        ([meetingDelta, focusDelta, afterHoursDelta].some((value) => value !== null)
+          ? 'Võrreldavates näitajates ei ületanud muutus tähelepanu piiri.'
+          : 'Muutust ei saa hinnata, sest võrreldav eelmine periood puudub.');
   const sourceVerified = brief.dataQuality?.sourceToSnapshotParity?.status === 'PASS';
+  const canSuggestAction =
+    sourceVerified &&
+    brief.reportMode === 'full' &&
+    !brief.freshness?.refreshFailed &&
+    ['High', 'Medium'].includes(brief.status?.evidenceGrade);
   const periodEnd = brief.periodEnd ? new Date(new Date(brief.periodEnd).getTime() - 1) : null;
 
   return (
@@ -110,7 +150,8 @@ export default function HRDecisionSnapshot({ brief, showReportLink = true }) {
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
-              Nädala kokkuvõte · {shortDate(brief.periodStart)} kuni {shortDate(periodEnd)}
+              Nädala kokkuvõte · {shortDate(brief.periodStart, brief.reportTimeZone)} kuni{' '}
+              {shortDate(periodEnd, brief.reportTimeZone)}
             </p>
             <h2 className="mt-2 text-xl font-bold text-slate-950">Mis muutus töökorralduses?</h2>
             <p className="mt-2 text-sm leading-6 text-slate-700">{conclusion}</p>
@@ -121,7 +162,10 @@ export default function HRDecisionSnapshot({ brief, showReportLink = true }) {
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
             <p>
-              <strong>Seotud sündmusi:</strong> {brief.coverage?.mappingCoveragePct ?? '—'}%
+              <strong>Seotud sündmusi:</strong>{' '}
+              {brief.coverage?.mappingCoveragePct == null
+                ? 'teadmata'
+                : brief.coverage.mappingCoveragePct + '%'}
             </p>
             <p className="mt-1">
               <strong>Algandmete kontroll:</strong> {sourceVerified ? 'kinnitatud' : 'kinnitamata'}
@@ -131,6 +175,21 @@ export default function HRDecisionSnapshot({ brief, showReportLink = true }) {
             )}
           </div>
         </header>
+
+        {findings.length > 0 && (
+          <div className="space-y-3">
+            <h3 className="font-semibold text-slate-900">Olulised mõõdetud muutused</h3>
+            {findings.map((finding) => (
+              <div key={finding.title} className="rounded-lg border border-slate-200 p-3">
+                <p className="font-semibold text-slate-900">{finding.title}</p>
+                <p className="mt-1 text-sm text-slate-700">{finding.detail}</p>
+              </div>
+            ))}
+            <p className="text-xs text-slate-500">
+              Muutused ei näita iseenesest põhjust ega töö tulemuslikkust.
+            </p>
+          </div>
+        )}
 
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {dimensions.map(({ key, short, source, description, metric }) => (
@@ -167,15 +226,15 @@ export default function HRDecisionSnapshot({ brief, showReportLink = true }) {
           <div className="rounded-lg border border-slate-200 p-4">
             <h3 className="font-semibold text-slate-900">Mida tasub uurida?</h3>
             <p className="mt-2 text-sm leading-6 text-slate-700">
-              Kas muutus oli seotud ajutise projektietapiga või on tiimi iganädalane töökorraldus
-              muutunud?
+              {findings[0]?.question || 'Kontrollige perioodide võrreldavust.'}
             </p>
           </div>
           <div className="rounded-lg border border-slate-200 p-4">
             <h3 className="font-semibold text-slate-900">Järgmine samm</h3>
             <p className="mt-2 text-sm leading-6 text-slate-700">
-              Kontrolli lähteandmed, aruta muutust tiimijuhiga ja pane otsus koos ülevaatuse
-              kuupäevaga kirja.
+              {canSuggestAction && findings[0]
+                ? findings[0].action
+                : 'Kontrollige lähteandmeid ja arutage tähelepanekuid tiimijuhiga enne otsust.'}
             </p>
             <Link
               to="/app/latest-brief#action-reviews"

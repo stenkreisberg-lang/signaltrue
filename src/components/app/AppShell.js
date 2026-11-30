@@ -6,10 +6,12 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
  * secondary disclosure. Route guards remain authoritative for access.
  */
 const ESTONIAN_NAVIGATION = {
+  'My team': 'Minu tiim',
   Overview: 'Ülevaade',
   'Organisation & teams': 'Organisatsioon ja tiimid',
   'Actions & reviews': 'Tegevused ja järelkontroll',
   Reports: 'Aruanded',
+  'Monthly reports': 'Kuuaruanded',
   'Settings & access': 'Seaded ja ligipääs',
   'Work-pattern evidence': 'Töömustri mõõtmised',
   'Pattern history': 'Muutused ajas',
@@ -40,7 +42,7 @@ const links = [
     to: '/app/latest-brief',
     label: 'Reports',
     group: 'Start',
-    roles: ['master_admin', 'admin', 'hr_admin', 'executive'],
+    roles: ['master_admin', 'admin', 'hr_admin'],
   },
   { to: '/app/signal-coverage', label: 'Settings & access', group: 'Start' },
   { to: '/app/signals', label: 'Work-pattern evidence', group: 'Explore', secondary: true },
@@ -52,6 +54,13 @@ const links = [
     group: 'Explore',
     secondary: true,
     roles: ['master_admin', 'admin', 'hr_admin', 'org_admin', 'executive'],
+  },
+  {
+    to: '/app/monthly-report',
+    label: 'Monthly reports',
+    group: 'Explore',
+    secondary: true,
+    roles: ['master_admin', 'admin', 'hr_admin'],
   },
   {
     to: '/app/executive-summary',

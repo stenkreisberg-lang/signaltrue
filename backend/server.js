@@ -197,7 +197,7 @@ import { generateWeeklyBrief } from './services/weeklyBriefService.js';
 import { runTehnopolMeasurementRecovery } from './services/tehnopolMeasurementRecovery.js';
 import { reconcileTehnopolTeamsSenderIdentities } from './services/tehnopolSenderIdentityReconciliation.js';
 import { computeDailyMetrics } from './services/integrationMetricsService.js';
-import { repairTehnopolNovemberSnapshot } from './services/tehnopolSnapshotParityRepair.js';
+import { repairTehnopolNovemberSnapshot, reconcileTehnopolWeeklyTransitions } from './services/tehnopolSnapshotParityRepair.js';
 import { refreshTeamSizes } from './services/employeeSyncService.js';
 import { backfillTehnopolTeamHistory } from './services/tehnopolTeamHistoryBackfill.js';
 import { rebuildSevenDayReportHistory } from './services/historicalMetricRebuildService.js';
@@ -255,9 +255,9 @@ async function main() {
         setTimeout(() => {
           void runTehnopolMeasurementRecovery()
             .then(async () => {
-              // One-time, bounded correction of the previously failed
-              // 2026-11-10 calendar snapshot. No customer email is sent.
+              // Recheck the dated calendar discrepancies identified against stored events.
               await repairTehnopolNovemberSnapshot();
+              await reconcileTehnopolWeeklyTransitions();
               await logTehnopolProductionDiagnostic();
             })
             .catch(() => {
@@ -658,6 +658,15 @@ async function main() {
         console.log('⏰ Cron job scheduled: Calendly commercial conversion sync hourly');
       }
 
+      cron.schedule('15 6 * * *', async () => {
+        try {
+          const { runDueManagerReviews } = await import('./services/managerActionReviewService.js');
+          await runDueManagerReviews();
+        } catch (err) {
+          console.error('[ManagerIntelligence] Action review failed:', err.message);
+        }
+      });
+
       // Work Network action outcomes - daily after the first integration sync
       cron.schedule('20 6 * * *', async () => {
         console.log('⏰ Rechecking due Work Network actions...');
@@ -726,7 +735,7 @@ async function main() {
               const report = await generateMonthlyReportForOrg(org._id);
               if (report) {
                 console.log(
-                  `  ✅ ${org.name}: BDI ${report.orgHealth.avgBDI.toFixed(1)}/100 (${report.orgHealth.bdiTrend})`
+                  `  Monthly ${report.reportMode} report generated for ${org.name}`
                 );
                 await sendMonthlyReportEmail(org._id, report);
               }
