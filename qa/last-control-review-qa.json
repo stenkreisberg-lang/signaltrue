@@ -1,9 +1,9 @@
 {
-  "commit": "9b485b52bdee8122c69c5db5da0bbf5359a446fc",
-  "run_id": "46128314193",
+  "commit": "b2c472957cc03284dd196063753a403b95aa5266",
+  "run_id": "46380599779",
   "frontend_install": "success",
   "frontend_build": "success",
   "backend_install": "success",
   "control_review_acceptance": "success",
-  "completed_at": "2026-11-28T09:00:55Z"
+  "completed_at": "2026-11-30T08:20:27Z"
 }
