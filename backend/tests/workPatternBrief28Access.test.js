@@ -1,0 +1,123 @@
+import { afterAll, beforeAll, expect, jest, test } from '@jest/globals';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import request from 'supertest';
+import Organization from '../models/organizationModel.js';
+import User from '../models/user.js';
+import Team from '../models/team.js';
+import SavedBrief from '../models/workPatternBrief28.js';
+import { authenticateToken } from '../middleware/auth.js';
+
+jest.setTimeout(120000);
+let mongod;
+let app;
+const bearer = (user, extra = {}) => ({
+  Authorization:
+    'Bearer ' +
+    jwt.sign(
+      {
+        userId: String(user._id),
+        orgId: String(user.orgId),
+        role: user.role,
+        ...extra,
+      },
+      process.env.JWT_SECRET
+    ),
+});
+
+beforeAll(async () => {
+  mongod = await MongoMemoryServer.create();
+  await mongoose.connect(mongod.getUri());
+  app = express();
+  const router = (await import('../routes/weeklyBrief.js')).default;
+  app.use('/api/weekly-brief', authenticateToken, router);
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongod) await mongod.stop();
+});
+
+test('one archived report is used by delivery and UI, while a different tenant cannot open it', async () => {
+  const orgA = await Organization.create({
+    name: 'Archive A',
+    settings: { rollingWorkPatternBriefEnabled: true },
+  });
+  const orgB = await Organization.create({
+    name: 'Archive B',
+    settings: { rollingWorkPatternBriefEnabled: true },
+  });
+  const employee = async (orgId, email, role = 'hr_admin') => {
+    const team = await Team.create({ name: 'Sample department', orgId });
+    return User.create({
+      name: 'Test User',
+      orgId,
+      teamId: team._id,
+      email,
+      role,
+      accountStatus: 'active',
+      password: 'testing-password123',
+    });
+  };
+  const alice = await employee(orgA._id, 'a@example.com');
+  const bob = await employee(orgB._id, 'b@example.com');
+  const manager = await employee(orgA._id, 'c@example.com', 'team_member');
+  const periodStart = new Date('2026-11-03T00:00:00Z');
+  const periodEnd = new Date('2026-12-01T00:00:00Z');
+  const latestWeekStart = new Date('2026-11-24T00:00:00Z');
+  const points = [0, 7, 14, 21].map((days) => ({
+    start: new Date(+periodStart + days * 86400000),
+    value: 3,
+  }));
+  const snapshot = await SavedBrief.create({
+    orgId: orgA._id,
+    periodEnd,
+    payload: {
+      orgName: 'Historical view A',
+      timezone: 'UTC',
+      locale: 'en',
+      periodStart,
+      periodEnd,
+      latestWeekStart,
+      groups: [
+        {
+          key: 'organisation',
+          metrics: [
+            {
+              key: 'meeting_hours',
+              current: 3,
+              previous: 3,
+              unit: 'h',
+              sources: ['Outlook'],
+              contributors: 2,
+              population: 2,
+              points,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  await SavedBrief.create({
+    orgId: orgA._id,
+    periodEnd: new Date(+periodEnd + 7 * 86400000),
+    payload: { orgName: 'Not the older report' },
+  });
+  const path = '/api/weekly-brief/work-patterns-28?report=' + snapshot.id;
+  const display = await request(app).get(path).set(bearer(alice)).expect(200);
+  expect(display.headers['cache-control']).toMatch(/no-store/);
+  expect(display.body.report).toMatchObject({ id: snapshot.id, orgName: 'Historical view A' });
+  const email = await request(app)
+    .get(path + '&format=email')
+    .set(bearer(alice))
+    .expect(200);
+  expect(email.text).toContain('Historical view A');
+  expect(email.text).not.toContain('Not the older report');
+  await request(app).get(path).set(bearer(bob)).expect(404);
+  await request(app).get(path).set(bearer(manager)).expect(403);
+  await request(app)
+    .get(path)
+    .set(bearer(alice, { impersonatedBy: 'support' }))
+    .expect(403);
+});

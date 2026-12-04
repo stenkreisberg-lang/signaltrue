@@ -11,6 +11,7 @@ const weeklyBriefDispatchSchema = new mongoose.Schema({
   // 'included' means BCC was in the provider request, not that it reached the inbox.
   qaCopyStatus: { type: String, enum: ['included', 'already_recipient', 'disabled'] },
   providerMessageId: String,
+  workPatternBriefId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkPatternBrief28' },
   lastError: String,
   sentAt: Date,
 }, { timestamps: true });

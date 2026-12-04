@@ -47,7 +47,15 @@ function ProtectedRoute({ children, allowedRoles }) {
   }, [token, allowedRoles]);
 
   if (sessionState === 'missing' || sessionState === 'invalid') {
-    return <Navigate to="/login" replace />;
+    const path = window.location.pathname;
+    const savedId = new URLSearchParams(window.location.search).get('report');
+    // Preserve only the exact, known private report route across login. Never
+    // use an arbitrary return URL supplied by an email or link.
+    const state =
+      path === '/app/latest-brief' && /^[a-f0-9]{24}$/i.test(savedId || '')
+        ? { savedReport: savedId }
+        : undefined;
+    return <Navigate to="/login" replace state={state} />;
   }
 
   if (sessionState === 'forbidden') {

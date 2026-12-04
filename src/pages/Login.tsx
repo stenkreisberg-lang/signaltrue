@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import api from '../utils/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -11,6 +11,7 @@ const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { state } = useLocation();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,6 +43,11 @@ const Login = () => {
       // redirect query string or server access log.
       if (sessionStorage.getItem('signaltrue_manager_invite_token')) {
         navigate('/app/manager/invite');
+        return;
+      }
+
+      if (typeof state?.savedReport === 'string' && /^[a-f0-9]{24}$/i.test(state.savedReport)) {
+        navigate('/app/latest-brief?report=' + state.savedReport, { replace: true });
         return;
       }
 

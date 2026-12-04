@@ -33,6 +33,7 @@ const Overview = lazy(() => import('./pages/app/Overview'));
 const ExecutiveSummary = lazy(() => import('./pages/app/ExecutiveSummary'));
 const MonthlyArchive = lazy(() => import('./pages/app/MonthlyArchive'));
 const LatestBrief = lazy(() => import('./pages/app/LatestBrief'));
+const WeeklyBriefEntry = lazy(() => import('./pages/app/WorkPatternBrief28'));
 const ManagerReportingAdmin = lazy(() => import('./pages/app/ManagerReportingAdmin'));
 const ManagerInvitation = lazy(() => import('./pages/app/ManagerInvitation'));
 const ManagerTeamDashboard = lazy(() => import('./pages/app/ManagerTeamDashboard'));
@@ -210,7 +211,7 @@ const App = () => (
                   path="/app/latest-brief"
                   element={
                     <ProtectedRoute allowedRoles={PRIVATE_REPORT_ROLES}>
-                      <LatestBrief />
+                      <WeeklyBriefEntry Legacy={LatestBrief} />
                     </ProtectedRoute>
                   }
                 />
