@@ -210,7 +210,16 @@ describe('opt-in pilot workload views', () => {
     team:{meetingHours:2,messages:null},teamIncludingMe:{meetingHours:2.7,messages:null},
     personal:{meetingHours:4,messages:null},
   });
-  expect(JSON.stringify(deptResult.body)).not.toContain(manager.id);
+  expect(deptResult.body.weeks).toHaveLength(4);
+  expect(deptResult.body.weeks.at(-1)).toMatchObject({
+    start: deptResult.body.periodStart, end: deptResult.body.periodEnd,
+    groups: {team:{meetingHours:2,messages:null},personal:{meetingHours:4,messages:null}},
+    comparisons:{team:{meetingHours:'no_baseline',messages:'unavailable'}},
+  });
+  const serializedWorkload=JSON.stringify(deptResult.body);
+  for(const person of [manager,second,analyst,analyst2,executive,outsider]) {
+    expect(serializedWorkload).not.toContain(person.id);
+  }
   await request(app).get(root+'/teams/'+otherDept.id+'/workload').set(bearer(manager)).expect(403);
   for (const user of [manager,analyst,outsider]) {
     await request(app).get(execPath).set(bearer(user)).expect(403);
@@ -220,6 +229,9 @@ describe('opt-in pilot workload views', () => {
   const leadership=await request(app).get(execPath).set(bearer(executive)).expect(200);
   expect(leadership.body).toMatchObject({company:{meetingHours:3.6},managers:{meetingHours:5}});
   expect(leadership.body.personal).toBeUndefined();
+  expect(leadership.body.weeks).toHaveLength(4);
+  expect(leadership.body.weeks.at(-1).groups).toEqual({company:leadership.body.company,managers:leadership.body.managers});
+  for (const week of leadership.body.weeks) expect(week.groups.personal).toBeUndefined();
   await User.updateOne({_id:analyst2._id},{$set:{accountStatus:'inactive'}});
   const masked=await request(app).get(deptPath).set(bearer(manager)).expect(200);
   expect(masked.body.team.meetingHours).toBeNull();

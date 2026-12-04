@@ -80,12 +80,12 @@ async function addSnapshotFreshness(orgId, snapshot) {
 router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requireOrgContext, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
-    if (req.user.impersonatedBy) return res.status(403).json({ message: 'Not authorized' });
     const requested = req.query.report;
     if (requested != null && (typeof requested !== 'string' || !/^[a-f0-9]{24}$/i.test(requested)))
       return res.status(400).json({ message: 'Invalid report reference' });
     const org = await rollingBriefOrg(req.user.orgId);
-    if (!org) return res.status(404).json({ message: 'Four-week dashboard is not enabled' });
+    if (!org) return res.status(404).json({ code: 'ROLLING_BRIEF_DISABLED', message: 'Four-week dashboard is not enabled' });
+    if (req.user.impersonatedBy) return res.status(403).json({ code: 'SUPPORT_PREVIEW_ONLY', message: 'Not authorized' });
     const report = requested ? await getSavedRollingBrief(org, requested) : await getLatestRollingBrief(org);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
     if (req.query.format === 'email') {

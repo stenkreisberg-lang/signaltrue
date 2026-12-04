@@ -2,13 +2,14 @@ import Organization from '../models/organizationModel.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
 import WorkEvent from '../models/workEvent.js';
-import { completedReportingWeek } from '../utils/reportingPeriods.js';
+import { completedReportingWeek, rollingReportingWeeks } from '../utils/reportingPeriods.js';
 
 const CALENDAR = ['microsoft-outlook', 'microsoft-teams', 'google-calendar'];
 const MESSAGING = ['microsoft-teams', 'slack', 'google-chat'];
 const asId = (id) => String(id || '');
 const round = (n) => Math.round(n * 10) / 10;
 const MAX_EVENTS = 60_000;
+const LONG_CALENDAR_ENTRY_MINUTES = 480;
 
 export async function pilotWorkloadConfig(orgId) {
   const org = await Organization.findOne({
@@ -57,7 +58,15 @@ export function recordActorWorkload(events) {
   for (const event of events) {
     const id = asId(event.actorUserId);
     if (!id) continue;
-    if (!people.has(id)) people.set(id, { meetings: new Map(), messages: new Set() });
+    if (!people.has(id)) {
+      people.set(id, {
+        meetings: new Map(),
+        messages: new Set(),
+        meetingSources: new Set(),
+        messagingSources: new Set(),
+        longMeeting: false,
+      });
+    }
     const data = people.get(id);
     const m = event.metadata || {};
     const external = asId(event.externalId);
@@ -83,8 +92,11 @@ export function recordActorWorkload(events) {
         external.replace(/-[a-f0-9]{24}$/i, '') ||
         asId(event._id);
       data.meetings.set(key, Math.max(data.meetings.get(key) || 0, minutes));
+      data.meetingSources.add(event.source);
+      if (minutes > LONG_CALENDAR_ENTRY_MINUTES) data.longMeeting = true;
     } else if (event.eventType === 'message' && MESSAGING.includes(event.source)) {
       data.messages.add(event.source + ':' + (external || asId(event._id)));
+      data.messagingSources.add(event.source);
     }
   }
   return people;
@@ -109,7 +121,7 @@ const summarize = (actorData, ids, minimum, guardIds = ids) =>
     })
   );
 
-export function buildManagerWorkload({ actorData, people, managerIds, teamId, viewerId, minimum }) {
+function managerGroups({ people, managerIds, teamId, viewerId, minimum }) {
   const own = asId(viewerId);
   const team = people
     .filter((p) => asId(p.teamId) === asId(teamId))
@@ -117,24 +129,139 @@ export function buildManagerWorkload({ actorData, people, managerIds, teamId, vi
     .filter((id) => id !== own && !managerIds.has(id));
   // The viewer never counts toward the privacy floor for their colleagues.
   return {
-    team: summarize(actorData, team, minimum),
-    teamIncludingMe: summarize(actorData, [...team, own], minimum, team),
-    personal: summarize(actorData, [own], 1),
+    team: { ids: team, minimum },
+    teamIncludingMe: { ids: [...team, own], minimum, guardIds: team },
+    personal: { ids: [own], minimum: 1 },
   };
 }
 
-export function buildExecutiveWorkload({ actorData, people, managerIds, minimum }) {
+function executiveGroups({ people, managerIds, minimum }) {
   const all = [...new Set(people.map((p) => asId(p._id)))];
   const managers = all.filter((id) => managerIds.has(id));
   const others = all.filter((id) => !managerIds.has(id));
   return {
-    company: summarize(actorData, all, minimum, others),
-    managers: summarize(actorData, managers, minimum, others),
+    company: { ids: all, minimum, guardIds: others },
+    managers: { ids: managers, minimum, guardIds: others },
   };
+}
+
+const scopedValues = (actorData, groups) =>
+  Object.fromEntries(
+    Object.entries(groups).map(([key, { ids, minimum, guardIds }]) => [
+      key,
+      summarize(actorData, ids, minimum, guardIds),
+    ])
+  );
+
+export function buildManagerWorkload({ actorData, ...scope }) {
+  return scopedValues(actorData, managerGroups(scope));
+}
+
+export function buildExecutiveWorkload({ actorData, ...scope }) {
+  return scopedValues(actorData, executiveGroups(scope));
+}
+
+const metricKeys = Object.keys(measure);
+const sameScope = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+export function buildPilotWorkloadHistory({
+  weeks,
+  events,
+  scope,
+  people,
+  managerIds,
+  viewerId,
+  minimum,
+  incompleteFrom,
+}) {
+  const groupInput = { people, managerIds, viewerId, minimum };
+  const groups = scope
+    ? managerGroups({ ...groupInput, teamId: scope.team._id })
+    : executiveGroups(groupInput);
+  const rows = weeks.map(({ start, end }) => {
+    // At the query limit, retain only the complete newest bins. An incomplete
+    // bin is never treated as low meeting or message activity.
+    const unavailable = incompleteFrom != null && +start <= +incompleteFrom;
+    const actors = recordActorWorkload(
+      unavailable
+        ? []
+        : events.filter((event) => +event.timestamp >= +start && +event.timestamp < +end)
+    );
+    const values = scopedValues(actors, groups);
+    const evidence = Object.fromEntries(
+      Object.entries(groups).map(([group, { ids }]) => [
+        group,
+        Object.fromEntries(
+          metricKeys.map((metric) => [
+            metric,
+            {
+              // Internal only. Compare exact represented accounts and each account's
+              // contributing sources, not just totals or global source names.
+              cohort:
+                values[group][metric] == null
+                  ? null
+                  : ids
+                      .filter((id) => Number.isFinite(measure[metric](actors.get(id))))
+                      .sort()
+                      .map((id) => [
+                        id,
+                        [
+                          ...(metric === 'meetingHours'
+                            ? actors.get(id).meetingSources
+                            : actors.get(id).messagingSources),
+                        ].sort(),
+                      ]),
+              flagged:
+                values[group][metric] != null &&
+                metric === 'meetingHours' &&
+                ids.some((id) => actors.get(id)?.longMeeting),
+            },
+          ])
+        ),
+      ])
+    );
+    return { start, end, values, evidence, unavailable };
+  });
+  const marked = rows.map((row, i) => {
+    const comparisons = Object.fromEntries(
+      Object.keys(groups).map((group) => [
+        group,
+        Object.fromEntries(
+          metricKeys.map((metric) => {
+            const current = row.evidence[group][metric];
+            const previous = i ? rows[i - 1].evidence[group][metric] : null;
+            return [
+              metric,
+              current.flagged || (current.cohort && previous?.flagged)
+                ? 'review'
+                : current.cohort == null
+                  ? 'unavailable'
+                  : previous?.cohort && sameScope(current.cohort, previous.cohort)
+                    ? 'comparable'
+                    : previous?.cohort
+                      ? 'different_coverage'
+                      : 'no_baseline',
+            ];
+          })
+        ),
+      ])
+    );
+    // No internal cohort or contributor counts leave the service.
+    return {
+      start: row.start,
+      end: row.end,
+      groups: row.values,
+      comparisons,
+      ...(row.unavailable ? { incomplete: true } : {}),
+    };
+  });
+
+  return { weeks: marked, ...marked.at(-1)?.groups };
 }
 
 export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = new Date() }) {
   const { periodStart, periodEnd } = completedReportingWeek(now, config.timezone);
+  const weeks = rollingReportingWeeks(periodEnd, config.timezone, 4);
   const { people, managerIds } = await workloadRoster(orgId);
   const own = asId(viewerId);
   // Only current, mapped people are eligible. Department queries never fetch other
@@ -149,7 +276,7 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
   const events = await WorkEvent.find({
     orgId,
     actorUserId: { $in: relevant.map((p) => p._id) },
-    timestamp: { $gte: periodStart, $lt: periodEnd },
+    timestamp: { $gte: weeks[0].start, $lt: periodEnd },
     $or: [
       { eventType: 'meeting', source: { $in: CALENDAR } },
       { eventType: 'message', source: { $in: MESSAGING } },
@@ -158,6 +285,7 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
     .select(
       [
         'actorUserId',
+        'timestamp',
         'source',
         'eventType',
         'externalId',
@@ -173,22 +301,23 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
         'metadata.attendeeResponseStatus',
       ].join(' ')
     )
+    .sort({ timestamp: -1 })
     .limit(MAX_EVENTS + 1)
     .maxTimeMS(8000)
     .lean();
-  if (events.length > MAX_EVENTS) throw new Error('Pilot workload event limit exceeded');
-  const input = {
-    actorData: recordActorWorkload(events),
-    people,
-    managerIds,
-    minimum: config.minimum,
-  };
   return {
     periodStart,
     periodEnd,
     timezone: config.timezone,
-    ...(scope
-      ? buildManagerWorkload({ ...input, teamId: scope.team._id, viewerId })
-      : buildExecutiveWorkload(input)),
+    ...buildPilotWorkloadHistory({
+      weeks,
+      events: events.slice(0, MAX_EVENTS),
+      scope,
+      people,
+      managerIds,
+      viewerId,
+      minimum: config.minimum,
+      incompleteFrom: events[MAX_EVENTS]?.timestamp,
+    }),
   };
 }

@@ -229,6 +229,10 @@ function emptyEdge(teamAId, teamBId) {
     sourceTypes: new Set(),
     contributors: new Set(),
     contributorUnitsByTeam: new Map(),
+    channelEvidence: {
+      meeting: { peopleByTeam: new Map(), authors: new Set(), sources: new Set() },
+      message: { peopleByTeam: new Map(), authors: new Set(), sources: new Set() },
+    },
   };
 }
 
@@ -277,8 +281,22 @@ function addCrossTeamInteraction(period, teamAId, teamBId, payload) {
     edge.sourceTypes.add(sourceType);
   }
 
+  const channel = edge.channelEvidence[payload.type];
   for (const participant of payload.participants || []) {
     addContributor(edge, participant.teamId, participant.userId, units);
+    if (!channel || !participant.userId) continue;
+    if (!channel.peopleByTeam.has(participant.teamId)) {
+      channel.peopleByTeam.set(participant.teamId, new Set());
+    }
+    channel.peopleByTeam.get(participant.teamId).add(participant.userId);
+  }
+  if (channel) {
+    for (const source of payload.measurementSources ||
+      payload.sources ||
+      [payload.source].filter(Boolean)) {
+      channel.sources.add(source);
+    }
+    if (payload.authorId) channel.authors.add(payload.authorId);
   }
 
   if (payload.fromTeamId && payload.toTeamId) {
@@ -407,6 +425,8 @@ function addConversationInteractions(period, conversations) {
           fromTeamId: message.actorTeamId,
           toTeamId: targetTeamId,
           source: message.source,
+          measurementSources: [message.source].filter(Boolean),
+          authorId: message.actorId,
           sourceType: message.sourceType,
           sources: [...conversation.sources],
           sourceTypes: [...conversation.sourceTypes],
@@ -517,6 +537,7 @@ function analyzePeriod(events, userTeam, organizerByHash = new Map()) {
         fromTeamId: actorTeamId,
         toTeamId: targetTeamId,
         source: event.source,
+        authorId: actorId,
         sourceType: sourceTypeFor(event),
         participants: [
           { teamId: actorTeamId, userId: actorId },
@@ -1112,6 +1133,43 @@ function buildLeadershipQuestions(teamDemand, edges, nodes, sourceCoverage) {
   return questions;
 }
 
+function reportableChannel(edge, kind) {
+  const evidence = edge?.channelEvidence[kind];
+  if (!evidence || evidence.peopleByTeam.size !== 2 || !evidence.sources.size) return null;
+  const groups = [...evidence.peopleByTeam.values()];
+  if (groups.some((people) => people.size < 2)) return null;
+  if (new Set(groups.flatMap((people) => [...people])).size < MIN_METRIC_CONTRIBUTORS) return null;
+  if (kind === 'message' && evidence.authors.size < 2) return null;
+  return evidence;
+}
+
+function sameMembers(a, b) {
+  return a.size === b.size && [...a].every((value) => b.has(value));
+}
+
+function summarizeChannel(edge, previousEdge, kind, priorCoverage) {
+  const current = reportableChannel(edge, kind);
+  if (!current) return null;
+
+  const before = priorCoverage && reportableChannel(previousEdge, kind);
+  const samePopulation =
+    before &&
+    [...current.peopleByTeam].every(([team, people]) =>
+      sameMembers(people, before.peopleByTeam.get(team) || new Set())
+    );
+  const field = kind === 'meeting' ? 'meetingMinutes' : 'messageCount';
+  const difference =
+    samePopulation && sameMembers(current.sources, before.sources)
+      ? round((edge[field] - previousEdge[field]) / (kind === 'meeting' ? 60 : 1), 1)
+      : null;
+
+  return {
+    value: kind === 'meeting' ? round(edge.meetingMinutes / 60, 1) : edge.messageCount,
+    sourceLabels: [...current.sources].sort().map(sourceLabel),
+    difference,
+  };
+}
+
 export function analyzeWorkNetwork({
   orgId,
   teams,
@@ -1163,6 +1221,9 @@ export function analyzeWorkNetwork({
   const previous = analyzePeriod(previousEvents, userTeam, organizerByHash);
   const mappingCoverage = ratio(mappedUserCount, activeUserCount);
   const eventMappingCoverage = ratio(current.mappedEventCount, current.interactionEventCount);
+  const priorCoverage =
+    previous.interactionEventCount >= MIN_EVENTS &&
+    ratio(previous.mappedEventCount, previous.interactionEventCount) >= READY_COVERAGE;
   const ready =
     mappingCoverage >= READY_COVERAGE &&
     eventMappingCoverage >= READY_COVERAGE &&
@@ -1272,6 +1333,8 @@ export function analyzeWorkNetwork({
             meetingCount: edge.meetingCount,
             meetingHours: round(edge.meetingMinutes / 60, 1),
             messageCount: edge.messageCount,
+            meetingEvidence: summarizeChannel(edge, previousEdge, 'meeting', priorCoverage),
+            messageEvidence: summarizeChannel(edge, previousEdge, 'message', priorCoverage),
             otherInteractionCount: edge.otherInteractionCount,
             directedInteractionCount,
             directionBalance: maxDirection ? round(minDirection / maxDirection, 3) : 1,

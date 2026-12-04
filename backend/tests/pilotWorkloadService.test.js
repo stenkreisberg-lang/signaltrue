@@ -2,6 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import {
   buildExecutiveWorkload,
   buildManagerWorkload,
+  buildPilotWorkloadHistory,
   recordActorWorkload,
 } from '../services/pilotWorkloadService.js';
 
@@ -73,5 +74,111 @@ describe('private pilot workload computations', () => {
       buildExecutiveWorkload({ ...input, people: people.filter((p) => p._id !== 'two') }).managers
         .meetingHours
     ).toBeNull();
+  });
+});
+
+describe('completed four-week workload history', () => {
+  const people = [
+    person('manager', 'a'),
+    person('one', 'a'),
+    person('two', 'a'),
+    person('three', 'a'),
+    person('outside', 'b'),
+  ];
+  const managerIds = new Set(['manager']);
+  const starts = [
+    '2026-10-25T22:00:00Z',
+    '2026-11-01T22:00:00Z',
+    '2026-11-08T22:00:00Z',
+    '2026-11-15T22:00:00Z',
+    '2026-11-22T22:00:00Z',
+  ];
+  const weeks = starts
+    .slice(0, -1)
+    .map((start, i) => ({ start: new Date(start), end: new Date(starts[i + 1]) }));
+  const at = (index, row) => ({ ...row, timestamp: new Date(starts[index]) });
+  const input = {
+    weeks,
+    people,
+    viewerId: 'manager',
+    scope: { team: { _id: 'a' } },
+    managerIds,
+    minimum: 2,
+  };
+
+  test('has four local-date bins and checks identical people and sources per comparison', () => {
+    const history = buildPilotWorkloadHistory({
+      ...input,
+      events: [
+        at(0, meeting('one', 'a', 60)),
+        at(0, meeting('two', 'b', 60)),
+        at(1, meeting('one', 'a', 60)),
+        at(1, meeting('three', 'c', 60)),
+        at(2, meeting('one', 'a', 120)),
+        at(2, meeting('three', 'c', 120)),
+        at(3, { ...meeting('one', 'a', 180), source: 'microsoft-teams' }),
+        at(3, meeting('three', 'c', 180)),
+        at(3, meeting('manager', 'd', 480)),
+        at(3, meeting('outside', 'e', 1440)),
+        at(4, meeting('one', 'outside-range', 1440)),
+      ],
+    });
+    expect(history.weeks.map((week) => week.comparisons.team.meetingHours)).toEqual([
+      'no_baseline',
+      'different_coverage',
+      'comparable',
+      'different_coverage',
+    ]);
+    expect(history.weeks.map((week) => week.groups.team.meetingHours)).toEqual([1, 1, 2, 3]);
+    expect(history.teamIncludingMe.meetingHours).toBe(4.7);
+    expect(history.personal.meetingHours).toBe(8);
+    expect(JSON.stringify(history)).not.toMatch(/outside|cohort|counts|actor|three/);
+  });
+
+  test('marks both ends of a suspect comparison and hides below-floor bins with or without the viewer', () => {
+    const history = buildPilotWorkloadHistory({
+      ...input,
+      events: [
+        at(0, meeting('one', 'a', 60)),
+        at(0, meeting('manager', 'b', 180)),
+        at(1, meeting('one', 'c', 60)),
+        at(1, meeting('two', 'd', 490)),
+        at(2, meeting('one', 'e', 60)),
+        at(2, meeting('two', 'f', 60)),
+        at(3, meeting('one', 'g', 60)),
+        at(3, meeting('two', 'h', 60)),
+      ],
+    });
+    expect(history.weeks[0].groups).toEqual({
+      team: { meetingHours: null, messages: null },
+      teamIncludingMe: { meetingHours: null, messages: null },
+      personal: { meetingHours: 3, messages: null },
+    });
+    expect(history.weeks.map((week) => week.comparisons.team.meetingHours)).toEqual([
+      'unavailable',
+      'review',
+      'review',
+      'comparable',
+    ]);
+  });
+
+  test('drops partial oldest bins at the query cap, retaining full newer bins', () => {
+    const history = buildPilotWorkloadHistory({
+      ...input,
+      events: [at(0, meeting('manager', 'a', 60)), at(2, meeting('manager', 'b', 120))],
+      incompleteFrom: new Date(starts[1]),
+    });
+    expect(history.weeks.map((week) => week.incomplete || false)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(history.weeks.map((week) => week.groups.personal.meetingHours)).toEqual([
+      null,
+      null,
+      2,
+      null,
+    ]);
   });
 });

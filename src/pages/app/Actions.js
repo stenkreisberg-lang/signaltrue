@@ -12,9 +12,48 @@ function actionTitle(action) {
   return action.title || action.actionTaken || action.action || 'Work-pattern action';
 }
 
-function formatDate(value) {
-  if (!value) return 'Not scheduled';
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
+function formatDate(value, et = false) {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.getTime())) return et ? 'Kuupäev määramata' : 'Not scheduled';
+  return new Intl.DateTimeFormat(et ? 'et-EE' : 'en-GB', {
+    dateStyle: 'medium',
+    ...(et ? { timeZone: 'Europe/Tallinn' } : {}),
+  }).format(date);
+}
+
+export function reviewIsDue(item, now = new Date()) {
+  if (item.status === 'pending-recheck') return true;
+  return Boolean(item.recheckDate) && new Date(item.recheckDate).getTime() <= now.getTime();
+}
+
+function reviewResult(item, et) {
+  const review = item.reviews?.[item.reviews.length - 1];
+  const result = review?.result || review?.interpretation;
+  return (
+    {
+      improved: et ? 'Paranes' : 'Improved',
+      no_material_change: et ? 'Olulist muutust ei olnud' : 'No meaningful change',
+      unchanged: et ? 'Olulist muutust ei olnud' : 'No meaningful change',
+      worsened: et ? 'Halvenes' : 'Worsened',
+      insufficient_data: et ? 'Andmeid ei piisa hindamiseks' : 'Not enough data to assess',
+      mixed: et ? 'Näitajad muutusid eri suundades' : 'Mixed results',
+    }[result] || (et ? 'Tulemus pole kinnitatud' : 'Outcome not confirmed')
+  );
+}
+
+function comparison(item, et) {
+  const { metricBefore, metricAfter, percentChange } = item.outcomeDelta || {};
+  const f = (value) =>
+    new Intl.NumberFormat(et ? 'et-EE' : 'en-GB', { maximumFractionDigits: 2 }).format(value);
+  if (!Number.isFinite(metricBefore)) return null;
+  return Number.isFinite(metricAfter)
+    ? f(metricBefore) +
+        ' → ' +
+        f(metricAfter) +
+        (Number.isFinite(percentChange)
+          ? ` (${percentChange > 0 ? '+' : ''}${f(percentChange)}%)`
+          : '')
+    : f(metricBefore);
 }
 
 function normalizeRecommendation(signal, action, index) {
@@ -34,20 +73,30 @@ function normalizeRecommendation(signal, action, index) {
   };
 }
 
-function statusLabel(status) {
+function statusLabel(status, et) {
   return (
-    {
-      planned: 'Planned',
-      active: 'In progress',
-      'pending-recheck': 'Review ready',
-      completed: 'Reviewed',
-      abandoned: 'Stopped',
-    }[status] || status
+    (et
+      ? {
+          planned: 'Plaanis',
+          active: 'Pooleli',
+          'pending-recheck': 'Ootab ülevaatust',
+          completed: 'Üle vaadatud',
+          abandoned: 'Lõpetatud',
+        }
+      : {
+          planned: 'Planned',
+          active: 'In progress',
+          'pending-recheck': 'Review ready',
+          completed: 'Reviewed',
+          abandoned: 'Stopped',
+        })[status] || status
   );
 }
 
 export default function Actions() {
   const [context, setContext] = useState(null);
+  const et = context?.user?.reportLanguage === 'et';
+  const t = (en, est) => (et ? est : en);
   const [interventions, setInterventions] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
   const [teams, setTeams] = useState([]);
@@ -128,15 +177,18 @@ export default function Actions() {
     () => interventions.filter((item) => COMPLETE_STATUSES.has(item.status)),
     [interventions]
   );
-  const dueCount = active.filter(
-    (item) => item.status === 'pending-recheck' || new Date(item.recheckDate) <= new Date()
-  ).length;
+  const dueCount = active.filter((item) => reviewIsDue(item)).length;
+  useEffect(() => {
+    if (context && !loading && ['#start', '#reviews'].includes(window.location.hash)) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [context, loading]);
 
   const openStartForm = (action) => {
     setDraft(action);
     setOwnerRole('Team lead');
-    setOwnerName(context?.user?.name || '');
-    setRationale(`Selected in response to: ${action.signalTitle}`);
+    setOwnerName('');
+    setRationale(t('Selected in response to: ', 'Seotud tähelepanek: ') + action.signalTitle);
     setConsultationStatus('planned');
     setConsultationNotes('');
     setConsultationParticipantCount('');
@@ -155,7 +207,7 @@ export default function Actions() {
       timeframe: '2 weeks',
     });
     setOwnerRole('Team lead');
-    setOwnerName(context?.user?.name || '');
+    setOwnerName('');
     setRationale('');
     setConsultationStatus('planned');
     setConsultationNotes('');
@@ -188,7 +240,12 @@ export default function Actions() {
         consultationParticipantCount,
       });
       setDraft(null);
-      setNotice('Action started. SignalTrue will compare the same metric again after 14 days.');
+      setNotice(
+        t(
+          'Action started. The first review is due in 14 days.',
+          'Tegevus on alustatud. Esimene järelkontroll on 14 päeva pärast.'
+        )
+      );
       await loadData();
     } catch (err) {
       setError(err.response?.data?.message || 'The action could not be started.');
@@ -264,30 +321,55 @@ export default function Actions() {
   }
 
   return (
-    <AppShell user={context?.user} section="Actions" width="wide">
+    <AppShell
+      user={context?.user}
+      locale={et ? 'et' : 'en'}
+      section={t('Actions', 'Tegevused')}
+      width="wide"
+    >
       <PageHeader
-        eyebrow="Observe, act, re-measure"
-        title="Action reviews"
-        description="Turn a measured team pattern into an owned change, then check the same metric after 14 days. Observed changes are evidence for review, not proof of causation."
+        eyebrow={t('Observe, act, re-measure', 'Vaata, muuda ja kontrolli')}
+        title={t('Action reviews', 'Tegevused ja järelkontroll')}
+        description={t(
+          'Agree one change, name an owner, and check the same figure after 14 days. A change in the figure does not prove what caused it.',
+          'Leppige kokku üks muudatus, määrake vastutaja ja kontrollige sama näitajat 14 päeva pärast. Näitaja muutus üksi ei tõesta selle põhjust.'
+        )}
         action={
           <div className="flex gap-2">
-            <button type="button" className="action-primary-button" onClick={openManualForm}>
+            <button
+              id="start"
+              type="button"
+              className="action-primary-button scroll-mt-24"
+              onClick={openManualForm}
+            >
               <Play size={16} aria-hidden="true" />
-              Start an action
+              {t('Start an action', 'Lisa tegevus')}
             </button>
             <button type="button" className="action-icon-button" onClick={loadData} title="Refresh">
               <RefreshCw size={17} aria-hidden="true" />
-              <span>Refresh</span>
+              <span>{t('Refresh', 'Värskenda')}</span>
             </button>
           </div>
         }
       />
 
       <div className="action-summary" aria-label="Action review summary">
-        <SummaryMetric value={active.length} label="Active actions" icon={Play} />
-        <SummaryMetric value={dueCount} label="Reviews due" icon={Clock3} />
-        <SummaryMetric value={completed.length} label="Measured reviews" icon={FlaskConical} />
-        <SummaryMetric value={recommendations.length} label="Ready to consider" icon={Users} />
+        <SummaryMetric value={active.length} label={t('Active actions', 'Pooleli')} icon={Play} />
+        <SummaryMetric
+          value={dueCount}
+          label={t('Reviews due', 'Vajab järelkontrolli')}
+          icon={Clock3}
+        />
+        <SummaryMetric
+          value={completed.length}
+          label={t('Measured reviews', 'Vaadatud üle')}
+          icon={FlaskConical}
+        />
+        <SummaryMetric
+          value={recommendations.length}
+          label={t('Ready to consider', 'Soovitused')}
+          icon={Users}
+        />
       </div>
 
       {error && <div className="action-notice is-error">{error}</div>}
@@ -297,7 +379,9 @@ export default function Actions() {
         <form className="action-start-form" onSubmit={startAction}>
           <div className="action-start-heading">
             <div>
-              <p className="app-eyebrow">Start a measured change</p>
+              <p className="app-eyebrow">
+                {t('Start a measured change', 'Lisa mõõdetav muudatus')}
+              </p>
               <h2>{draft.manual ? 'Manual measured action' : draft.title}</h2>
               <p>
                 {draft.manual
@@ -318,7 +402,7 @@ export default function Actions() {
             {draft.manual && (
               <>
                 <label className="action-form-wide">
-                  Action title
+                  {t('Action title', 'Tegevuse nimi')}
                   <input
                     value={draft.title}
                     onChange={(event) =>
@@ -329,7 +413,7 @@ export default function Actions() {
                   />
                 </label>
                 <label>
-                  Team
+                  {t('Team', 'Tiim')}
                   <select
                     value={draft.teamId}
                     onChange={(event) =>
@@ -337,7 +421,7 @@ export default function Actions() {
                     }
                     required
                   >
-                    <option value="">Select a team</option>
+                    <option value="">{t('Select a team', 'Vali tiim')}</option>
                     {teams.map((team) => (
                       <option key={team._id} value={team._id}>
                         {team.name}
@@ -346,21 +430,27 @@ export default function Actions() {
                   </select>
                 </label>
                 <label>
-                  Metric to re-measure
+                  {t('Metric to re-measure', 'Mida uuesti mõõta?')}
                   <select
                     value={draft.signalType}
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, signalType: event.target.value }))
                     }
                   >
-                    <option value="meeting_load">Meeting load</option>
-                    <option value="boundary-erosion">After-hours activity</option>
-                    <option value="focus-erosion">Focus-time ratio</option>
-                    <option value="execution-drag">Median response time</option>
+                    <option value="meeting_load">{t('Meeting load', 'Koosolekukoormus')}</option>
+                    <option value="boundary-erosion">
+                      {t('After-hours activity', 'Tööväline aktiivsus')}
+                    </option>
+                    <option value="focus-erosion">
+                      {t('Focus-time ratio', 'Keskendumisaja osakaal')}
+                    </option>
+                    <option value="execution-drag">
+                      {t('Median response time', 'Vastamisaja mediaan')}
+                    </option>
                   </select>
                 </label>
                 <label className="action-form-wide">
-                  Expected effect
+                  {t('Expected effect', 'Oodatav muutus')}
                   <input
                     value={draft.expectedEffect}
                     onChange={(event) =>
@@ -373,7 +463,7 @@ export default function Actions() {
               </>
             )}
             <label>
-              Named owner
+              {t('Named owner', 'Vastutaja')}
               <input
                 value={ownerName}
                 onChange={(event) => setOwnerName(event.target.value)}
@@ -382,28 +472,32 @@ export default function Actions() {
               />
             </label>
             <label>
-              Owner role
+              {t('Owner role', 'Vastutaja roll')}
               <select value={ownerRole} onChange={(event) => setOwnerRole(event.target.value)}>
-                <option>Team lead</option>
-                <option>HR</option>
-                <option>Executive sponsor</option>
-                <option>Operations</option>
+                <option value="Team lead">{t('Team lead', 'Tiimijuht')}</option>
+                <option value="HR">{t('HR', 'Personalijuht')}</option>
+                <option value="Executive sponsor">
+                  {t('Executive sponsor', 'Juhatuse liige')}
+                </option>
+                <option value="Operations">{t('Operations', 'Tegevjuhtimine')}</option>
               </select>
             </label>
             <label>
-              Team consultation
+              {t('Team consultation', 'Arutelu tiimiga')}
               <select
                 value={consultationStatus}
                 onChange={(event) => setConsultationStatus(event.target.value)}
               >
-                <option value="planned">Planned</option>
-                <option value="completed">Completed</option>
-                <option value="not_needed">Not required for this action</option>
+                <option value="planned">{t('Planned', 'Plaanis')}</option>
+                <option value="completed">{t('Completed', 'Toimunud')}</option>
+                <option value="not_needed">
+                  {t('Not required for this action', 'Selle tegevuse puhul pole vajalik')}
+                </option>
               </select>
             </label>
             {consultationStatus === 'completed' && (
               <label>
-                People consulted
+                {t('People consulted', 'Arutelus osalenute arv')}
                 <input
                   type="number"
                   min="1"
@@ -426,7 +520,7 @@ export default function Actions() {
               />
             </label>
             <label className="action-form-wide">
-              Decision rationale
+              {t('Decision rationale', 'Miks selle muudatuse valisite?')}
               <textarea
                 value={rationale}
                 onChange={(event) => setRationale(event.target.value)}
@@ -436,30 +530,46 @@ export default function Actions() {
             </label>
           </div>
           <div className="action-form-footer">
-            <span>Reviews are scheduled for day 14 and day 28.</span>
+            <span>
+              {t(
+                'Reviews are scheduled for day 14 and day 28.',
+                'Järelkontroll on plaanitud 14. ja 28. päeval.'
+              )}
+            </span>
             <button type="submit" className="action-primary-button" disabled={busyId === draft.key}>
               <Play size={16} aria-hidden="true" />
-              Start review
+              {t('Start review', 'Salvesta tegevus')}
             </button>
           </div>
         </form>
       )}
 
-      <section className="action-section">
+      <section id="reviews" className="action-section scroll-mt-24">
         <div className="app-section-heading">
           <div>
-            <h2>In progress</h2>
-            <p>Owned changes with a defined metric and review date.</p>
+            <h2>{t('In progress', 'Pooleliolevad tegevused')}</h2>
+            <p>
+              {t(
+                'Changes with a named owner, a comparison metric and a review date.',
+                'Igal muudatusel on vastutaja, võrreldav näitaja ja järelkontrolli kuupäev.'
+              )}
+            </p>
           </div>
         </div>
         {active.length === 0 ? (
-          <EmptyRow text="No actions are currently being measured." />
+          <EmptyRow
+            text={t(
+              'No actions are currently being measured.',
+              'Praegu ei ole ühtki tegevust järelkontrollis.'
+            )}
+          />
         ) : (
           <div className="action-list">
             {active.map((item) => (
               <InterventionRow
                 key={item._id}
                 item={item}
+                et={et}
                 busy={busyId === item._id}
                 notes={reviewNotes[item._id] || ''}
                 onNotes={(value) =>
@@ -485,17 +595,27 @@ export default function Actions() {
       <section className="action-section">
         <div className="app-section-heading">
           <div>
-            <h2>Ready to consider</h2>
-            <p>Recommendations tied to currently visible, privacy-gated signals.</p>
+            <h2>{t('Ready to consider', 'Soovitused')}</h2>
+            <p>
+              {t(
+                'Recommendations tied to currently visible, privacy-gated signals.',
+                'Soovitused põhinevad praegu nähtavatel koondandmetel.'
+              )}
+            </p>
           </div>
         </div>
         {recommendations.length === 0 ? (
           <div className="action-empty">
             <CheckCircle2 size={20} aria-hidden="true" />
             <span>
-              No evidence-backed actions are ready. Check data coverage and signals first.
+              {t(
+                'No evidence-backed actions are ready. Check data coverage and signals first.',
+                'Praegu pole andmetel põhinevaid soovitusi. Kontrolli esmalt andmete katvust.'
+              )}
             </span>
-            <a href="/app/signal-coverage">Open data coverage</a>
+            <a href="/app/signal-coverage#source-status">
+              {t('Open data coverage', 'Ava andmete katvus')}
+            </a>
           </div>
         ) : (
           <div className="action-list">
@@ -504,7 +624,7 @@ export default function Actions() {
                 <div className="action-row-main">
                   <div className="action-row-heading">
                     <h3>{item.title}</h3>
-                    <span className="action-status">Suggested</span>
+                    <span className="action-status">{t('Suggested', 'Soovitus')}</span>
                   </div>
                   <p>{item.description || item.expectedEffect}</p>
                   <div className="action-meta">
@@ -519,7 +639,7 @@ export default function Actions() {
                   onClick={() => openStartForm(item)}
                 >
                   <Play size={16} aria-hidden="true" />
-                  Review action
+                  {t('Review action', 'Vaata soovitust')}
                 </button>
               </article>
             ))}
@@ -531,13 +651,18 @@ export default function Actions() {
         <section className="action-section">
           <div className="app-section-heading">
             <div>
-              <h2>Evidence register</h2>
-              <p>Observed before-and-after changes retained for organizational learning.</p>
+              <h2>{t('Evidence register', 'Lõppenud tegevused')}</h2>
+              <p>
+                {t(
+                  'Observed before-and-after changes retained for organizational learning.',
+                  'Siin on enne ja pärast mõõdetud näitajad ning tehtud otsused.'
+                )}
+              </p>
             </div>
           </div>
           <div className="action-list">
             {completed.slice(0, 12).map((item) => (
-              <CompletedRow key={item._id} item={item} />
+              <CompletedRow key={item._id} item={item} et={et} />
             ))}
           </div>
         </section>
@@ -567,6 +692,7 @@ function EmptyRow({ text }) {
 
 function InterventionRow({
   item,
+  et,
   busy,
   notes,
   onNotes,
@@ -577,40 +703,60 @@ function InterventionRow({
   onConsultationUpdate,
   onCompleteConsultation,
 }) {
-  const due = new Date(item.recheckDate) <= new Date();
+  const t = (en, est) => (et ? est : en);
+  const due = reviewIsDue(item);
   const reviewReady = item.status === 'pending-recheck' && item.outcomeDelta?.metricAfter != null;
-  const change = item.outcomeDelta?.percentChange;
+  const compared = comparison(item, et);
   return (
     <article className="action-row is-active">
       <div className="action-row-main">
         <div className="action-row-heading">
           <h3>{actionTitle(item)}</h3>
-          <span className={`action-status status-${item.status}`}>{statusLabel(item.status)}</span>
+          <span className={`action-status status-${item.status}`}>
+            {statusLabel(item.status, et)}
+          </span>
         </div>
         <p>{item.description || item.expectedEffect}</p>
         <div className="action-meta">
-          <span>{item.teamId?.name || 'Team'}</span>
-          <span>Owner: {item.decision?.ownerName || item.decision?.ownerRole || 'Team lead'}</span>
-          <span>Review: {formatDate(item.recheckDate)}</span>
-          {item.targetMetricLabel && <span>Metric: {item.targetMetricLabel}</span>}
+          <span>{item.teamId?.name || t('Team', 'Tiim')}</span>
+          <span>
+            {t('Owner', 'Vastutaja')}:{' '}
+            {item.decision?.ownerName || item.decision?.ownerRole || t('Not recorded', 'Määramata')}
+          </span>
+          <span>
+            {t('Review', 'Järelkontroll')}: {formatDate(item.recheckDate, et)}
+          </span>
+          {item.targetMetricLabel && (
+            <span>
+              {t('Metric', 'Näitaja')}: {item.targetMetricLabel}
+            </span>
+          )}
         </div>
-        {item.evidenceSnapshot?.value != null && (
+        {!reviewReady && (compared !== null || item.evidenceSnapshot?.value != null) && (
           <div className="action-evidence">
-            <strong>Starting evidence</strong>
-            <span>{item.evidenceSnapshot.value}</span>
-            {item.evidenceSnapshot.baselineValue != null && (
-              <span>Team baseline {item.evidenceSnapshot.baselineValue}</span>
+            <strong>{t('Before the change', 'Enne muudatust')}</strong>
+            <span>{compared ?? item.evidenceSnapshot?.value}</span>
+            {item.evidenceSnapshot?.baselineValue != null && (
+              <span>
+                {t('Earlier team reference', 'Tiimi varasem võrdlusnäitaja')}:{' '}
+                {item.evidenceSnapshot.baselineValue}
+              </span>
             )}
           </div>
         )}
         {item.consultation?.status === 'planned' && (
           <div className="action-review">
             <div>
-              <strong>Worker consultation required</strong>
-              <span>Record context and participation before the effectiveness decision.</span>
+              <strong>{t('Worker consultation required', 'Vajab tiimiga arutamist')}</strong>
+              <span>
+                {t(
+                  'Record context and participation before the effectiveness decision.',
+                  'Pane arutelu tulemus kirja enne, kui hindad muudatuse mõju.'
+                )}
+              </span>
             </div>
             <label>
-              People consulted
+              {t('People consulted', 'Arutelus osalenute arv')}
               <input
                 type="number"
                 min="1"
@@ -619,7 +765,7 @@ function InterventionRow({
               />
             </label>
             <label>
-              Consultation outcome
+              {t('Consultation outcome', 'Arutelu tulemus')}
               <textarea
                 value={consultationUpdate.notes || ''}
                 onChange={(event) => onConsultationUpdate({ notes: event.target.value })}
@@ -641,14 +787,15 @@ function InterventionRow({
         {reviewReady && (
           <div className="action-review">
             <div>
-              <strong>Observed at review</strong>
-              <span>
-                {item.outcomeDelta.metricBefore} to {item.outcomeDelta.metricAfter}
-                {change != null ? ` (${change > 0 ? '+' : ''}${change}%)` : ''}
-              </span>
+              <strong>{reviewResult(item, et)}</strong>
+              {compared && (
+                <span>
+                  {t('Before → after', 'Enne → pärast')}: {compared}
+                </span>
+              )}
             </div>
             <label>
-              Context or confounding events
+              {t('Context or confounding events', 'Kontekst või muud võimalikud põhjused')}
               <textarea value={notes} onChange={(event) => onNotes(event.target.value)} rows={2} />
             </label>
           </div>
@@ -668,7 +815,7 @@ function InterventionRow({
             }
           >
             <CheckCircle2 size={16} aria-hidden="true" />
-            Acknowledge
+            {t('Acknowledge', 'Kinnita ülevaatus')}
           </button>
         ) : (
           <button
@@ -681,37 +828,50 @@ function InterventionRow({
             }
           >
             <FlaskConical size={16} aria-hidden="true" />
-            {due ? 'Measure now' : 'Await review'}
+            {due ? t('Measure now', 'Mõõda nüüd') : t('Await review', 'Ootab järelkontrolli')}
           </button>
         )}
         <button type="button" className="action-secondary-button" onClick={onStop} disabled={busy}>
-          Stop
+          {t('Stop', 'Lõpeta')}
         </button>
       </div>
     </article>
   );
 }
 
-function CompletedRow({ item }) {
+function CompletedRow({ item, et }) {
+  const t = (en, est) => (et ? est : en);
   const review = item.reviews?.[item.reviews.length - 1];
-  const change = item.outcomeDelta?.percentChange;
+  const compared = comparison(item, et);
   return (
     <article className="action-row is-complete">
       <div className="action-row-main">
         <div className="action-row-heading">
           <h3>{actionTitle(item)}</h3>
-          <span className="action-status status-completed">Reviewed</span>
+          <span className="action-status status-completed">{reviewResult(item, et)}</span>
         </div>
-        <p>{item.outcomeSummary || item.userNotes || 'No additional context recorded.'}</p>
+        <p>
+          {item.outcomeSummary ||
+            item.userNotes ||
+            t('No additional context recorded.', 'Lisakonteksti pole kirjas.')}
+        </p>
         <div className="action-meta">
-          <span>{item.teamId?.name || 'Team'}</span>
-          {item.targetMetricLabel && <span>{item.targetMetricLabel}</span>}
-          {item.outcomeDelta?.metricAfter != null && (
+          <span>{item.teamId?.name || t('Team', 'Tiim')}</span>
+          <span>
+            {t('Owner', 'Vastutaja')}:{' '}
+            {item.decision?.ownerName || item.decision?.ownerRole || t('Not recorded', 'Määramata')}
+          </span>
+          {review?.measuredAt && (
             <span>
-              Observed change: {change != null ? `${change > 0 ? '+' : ''}${change}%` : 'recorded'}
+              {t('Reviewed', 'Kontrollitud')}: {formatDate(review.measuredAt, et)}
             </span>
           )}
-          {review?.interpretation && <span>{review.interpretation.replaceAll('_', ' ')}</span>}
+          {item.targetMetricLabel && <span>{item.targetMetricLabel}</span>}
+          {compared && (
+            <span>
+              {t('Comparison', 'Võrdlus')}: {compared}
+            </span>
+          )}
         </div>
       </div>
     </article>

@@ -1,6 +1,6 @@
 import { adminTranslator } from '../../utils/adminLanguage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import api from '../../utils/api';
 import { PageHeader } from '../../components/app/AppShell';
 
@@ -51,6 +51,7 @@ function Hierarchy({ teams, people, selected, onSelect, t }) {
 
 export default function OrganisationWorkspace({ locale = 'en' }) {
   const t = adminTranslator(locale);
+  const tr = (en, et) => (locale === 'et' ? et : en);
   const [data, setData] = useState(null);
   const [selected, setSelected] = useState('');
   const [personId, setPersonId] = useState('');
@@ -59,6 +60,7 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
   const [parent, setParent] = useState('');
   const [formalManager, setFormalManager] = useState('');
   const [search, setSearch] = useState('');
+  const [onlyUnmapped, setOnlyUnmapped] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,7 +78,15 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
   useEffect(() => {
     refresh();
   }, [refresh]);
-  const teams = data?.teams || [];
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (data && ['team-structure', 'employee-mapping', 'report-recipients'].includes(id)) {
+      document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [hash, data]);
+
+  const teams = data?.teams || emptyPeople;
   const people = data?.people || emptyPeople;
   const team = teams.find((t) => t.id === selected);
   const person = people.find((p) => p.id === personId);
@@ -106,14 +116,15 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
     const q = search.trim().toLowerCase();
     return people.filter(
       (p) =>
-        !q ||
-        [p.name, p.email, p.directoryDepartment].some((v) =>
-          String(v || '')
-            .toLowerCase()
-            .includes(q)
-        )
+        (!onlyUnmapped || !teams.some((item) => item.id === p.teamId)) &&
+        (!q ||
+          [p.name, p.email, p.directoryDepartment].some((v) =>
+            String(v || '')
+              .toLowerCase()
+              .includes(q)
+          ))
     );
-  }, [people, search]);
+  }, [onlyUnmapped, people, search, teams]);
   const execute = async (task, message) => {
     setBusy(true);
     setError('');
@@ -162,6 +173,66 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
         <div className="app-panel">{t('Loading the verified workforce and teams…')}</div>
       ) : (
         <>
+          <section className="app-panel border-teal-200" aria-labelledby="rollout-checklist">
+            <h2 id="rollout-checklist" className="text-xl font-bold">
+              {tr('Checks before sharing results', 'Kontrollid enne tulemuste jagamist')}
+            </h2>
+            <ol className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+              <li>
+                <a className="font-semibold text-teal-800 underline" href="#team-structure">
+                  {tr('1. Check teams and their managers', '1. Kontrolli tiime ja nende juhte')}
+                </a>
+                <p>
+                  {tr('Teams not yet verified: ', 'Kinnitamata tiime: ')}
+                  {data.summary.unverifiedTeams}
+                </p>
+              </li>
+              <li>
+                <a
+                  className="font-semibold text-teal-800 underline"
+                  href="#employee-mapping"
+                  onClick={() => setOnlyUnmapped(true)}
+                >
+                  {tr('2. Assign employees to teams', '2. Kontrolli töötajate tiime')}
+                </a>
+                <p>
+                  {tr('Employees without an active team: ', 'Aktiivse tiimita töötajaid: ')}
+                  {data.summary.unassigned}
+                </p>
+              </li>
+              <li>
+                <Link
+                  className="font-semibold text-teal-800 underline"
+                  to="/app/admin/manager-reporting#invitations"
+                >
+                  {tr('3. Check invitations separately', '3. Kontrolli juhtide kutseid eraldi')}
+                </Link>
+                <p>
+                  {tr(
+                    'Confirm that the right people can open the right team view.',
+                    'Veendu, et õige inimene saab avada õige tiimi vaate.'
+                  )}
+                </p>
+              </li>
+              <li>
+                <a className="font-semibold text-teal-800 underline" href="#report-recipients">
+                  {tr(
+                    '4. Verify the weekly email recipients',
+                    '4. Kontrolli nädalaaruande saajaid'
+                  )}
+                </a>
+                <p>
+                  {data.organisation.recipientsReviewedAt
+                    ? tr('Saved recipients: ', 'Kinnitatud saajaid: ') +
+                      (data.organisation.approvedReportRecipients || []).length
+                    : tr(
+                        'Recipients have not been explicitly reviewed.',
+                        'Saajaid pole eraldi kinnitatud.'
+                      )}
+                </p>
+              </li>
+            </ol>
+          </section>
           <div className="grid gap-3 md:grid-cols-4">
             {[
               [t('Employees'), data.summary.employees],
@@ -194,6 +265,7 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <section
               className="app-panel space-y-3"
+              id="team-structure"
               aria-label={t('Formal organisation structure')}
             >
               <h2 className="text-xl font-bold">{t('Formal structure')}</h2>
@@ -322,7 +394,11 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
               </Link>
             </div>
           </section>
-          <section className="app-panel space-y-3" aria-label={t('HR weekly report recipients')}>
+          <section
+            id="report-recipients"
+            className="app-panel space-y-3 scroll-mt-24"
+            aria-label={t('HR weekly report recipients')}
+          >
             <h2 className="text-xl font-bold">{t('Who receives the weekly HR report?')}</h2>
             <p className="text-sm text-slate-600">
               {t(
@@ -385,7 +461,11 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
               {t('Save approved recipients')}
             </button>
           </section>
-          <section className="app-panel space-y-3" aria-label={t('HR employee mapping')}>
+          <section
+            id="employee-mapping"
+            className="app-panel space-y-3 scroll-mt-24"
+            aria-label={t('HR employee mapping')}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold">{t('Employee mapping')}</h2>
@@ -401,6 +481,22 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={onlyUnmapped}
+                onChange={(e) => setOnlyUnmapped(e.target.checked)}
+              />
+              {tr(
+                'Show only employees without an active team',
+                'Näita ainult aktiivse tiimita töötajaid'
+              )}
+            </label>
+            {!filtered.length && (
+              <p className="text-sm text-slate-600">
+                {tr('No employees match.', 'Ükski töötaja ei vasta valikule.')}
+              </p>
+            )}
             <div className="max-h-64 overflow-y-auto rounded-lg border">
               {filtered.map((p) => (
                 <button

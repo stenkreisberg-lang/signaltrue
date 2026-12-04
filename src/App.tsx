@@ -203,7 +203,7 @@ const App = () => (
                   path="/app/overview"
                   element={
                     <ProtectedRoute allowedRoles={HR_REPORT_ROLES}>
-                      <Overview />
+                      <WeeklyBriefEntry Legacy={Overview} overview />
                     </ProtectedRoute>
                   }
                 />
