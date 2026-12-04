@@ -192,7 +192,7 @@ describe('opt-in pilot workload views', () => {
     }}});
   }
   const assignment=await ManagerAssignment.create({orgId:org._id,teamId:dept._id,
-    managerUserId:manager._id,status:'pending'});
+    managerUserId:manager._id,status:'pending',invitedBy:executive._id});
   const timestamp=completedReportingWeek().periodStart;
   for (const [user,minutes] of [[manager,240],[second,360],[analyst,60],[analyst2,180],[executive,240],[outsider,500]]) {
     await WorkEvent.create({orgId:user.orgId,teamId:user.teamId,actorUserId:user._id,
@@ -215,8 +215,8 @@ describe('opt-in pilot workload views', () => {
   for (const user of [manager,analyst,outsider]) {
     await request(app).get(execPath).set(bearer(user)).expect(403);
   }
-  const forgedBySupport=jwt.sign({userId:executive.id,orgId:org.id,impersonatedBy:manager.id},SECRET);
-  await request(app).get(execPath).set({Authorization:'Bearer '+forgedBySupport}).expect(403);
+  const supportSession=jwt.sign({userId:executive.id,orgId:org.id,impersonatedBy:manager.id},SECRET);
+  await request(app).get(execPath).set({Authorization:'Bearer '+supportSession}).expect(403);
   const leadership=await request(app).get(execPath).set(bearer(executive)).expect(200);
   expect(leadership.body).toMatchObject({company:{meetingHours:3.6},managers:{meetingHours:5}});
   expect(leadership.body.personal).toBeUndefined();
