@@ -437,7 +437,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
         <section className="app-panel" role="status">
           <h1 className="text-xl font-semibold">Tehnilise toe vaade</h1>
           <p>
-            Uut privaatset aruannet näeb ainult volitatud Tehnopoli töökontoga, mitte tehnilise toe
+            Uut privaatset aruannet näeb ainult volitatud töökontoga, mitte tehnilise toe
             vaates.
           </p>
           {!reportId && (
