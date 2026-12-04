@@ -1,6 +1,6 @@
 import express from 'express';
 import { sendWeeklyBrief, generateWeeklyBrief, generateClientWeeklyEmail } from '../services/weeklyBriefService.js';
-import { requireHROrAdmin, requireOrganizationAccess, requireRoles, requireCurrentUserRoles } from '../middleware/auth.js';
+import { requireHROrAdmin, requireOrganizationAccess, requireRoles, requireCurrentUserRoles, isMasterAdmin } from '../middleware/auth.js';
 import {
   getLatestWeeklyBriefSnapshot,
   getWeeklyBriefSnapshotHistory,
@@ -8,6 +8,7 @@ import {
 import { askWeeklyBrief } from '../services/weeklyBriefAssistantService.js';
 import WeekContext from '../models/weekContext.js';
 import User from '../models/user.js';
+import ManagerAuditEvent from '../models/managerAuditEvent.js';
 import mongoose from 'mongoose';
 import WeeklyBriefFeedback from '../models/weeklyBriefFeedback.js';
 import WeeklyBriefSnapshot from '../models/weeklyBriefSnapshot.js';
@@ -85,16 +86,37 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requir
       return res.status(400).json({ message: 'Invalid report reference' });
     const org = await rollingBriefOrg(req.user.orgId);
     if (!org) return res.status(404).json({ code: 'ROLLING_BRIEF_DISABLED', message: 'Four-week dashboard is not enabled' });
-    if (req.user.impersonatedBy) return res.status(403).json({ code: 'SUPPORT_PREVIEW_ONLY', message: 'Not authorized' });
+    const supportPreview = Boolean(req.user.impersonatedBy);
+    if (supportPreview) {
+      // Only the explicit organization support session may preview reports.
+      // Revalidate the initiating administrator, not just the effective HR user.
+      const supportId = req.user.impersonatedBy;
+      const actor =
+        /^[a-f0-9]{24}$/i.test(String(supportId)) &&
+        String(supportId) !== String(req.user.userId) &&
+        req.user.impersonatingOrg === org.name
+          ? await User.findById(supportId).select('role isMasterAdmin accountStatus').lean()
+          : null;
+      if (actor?.accountStatus !== 'active' || !isMasterAdmin(actor)) {
+        return res.status(403).json({ code: 'SUPPORT_PREVIEW_ONLY', message: 'Not authorized' });
+      }
+    }
     const report = requested ? await getSavedRollingBrief(org, requested) : await getLatestRollingBrief(org);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
+    if (supportPreview) {
+      await ManagerAuditEvent.create({
+        orgId: org._id,
+        actorUserId: req.user.impersonatedBy,
+        action: 'support_preview_work_pattern_report',
+      });
+    }
     if (req.query.format === 'email') {
       const {html} = renderWorkPatternBrief28Email(report, {
         appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
       });
       return res.type('html').send(html);
     }
-    return res.json({ report, history: await listRollingBriefs(org) });
+    return res.json({ report, history: await listRollingBriefs(org), ...(supportPreview ? { supportPreview } : {}) });
   } catch (error) {
     console.error('[WeeklyBrief] Four-week view unavailable:', error.message);
     return res.status(500).json({ message: 'Unable to load four-week report' });
