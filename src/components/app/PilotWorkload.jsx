@@ -86,7 +86,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
   const groups = {
     team: t('My team excluding me', 'Minu tiim ilma minuta'),
     teamIncludingMe: t('My team including me', 'Minu tiim koos minuga'),
-    personal: t('My results (visible only to me)', 'Minu näitajad (ainult mulle)'),
+    personal: t('My results', 'Minu näitajad'),
     company: t('Whole organisation', 'Kogu organisatsioon'),
     managers: t('Managers as one team', 'Juhtide tiim'),
   };
@@ -353,7 +353,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
               </label>
               <p id={scopeId} className="text-sm text-slate-600">
                 {t(
-                  'Applies to this workload section and its four weeks. It does not change your private figures or the separate team reports below.',
+                  'Applies to this workload section and its four weeks. It does not change your own results or the separate team reports below.',
                   'Muudab ainult siinset tiimi töökoormust ja nelja nädala vaadet. Sinu isiklikud näitajad ning allpool olevad eraldi tiimiaruanded ei muutu.'
                 )}
               </p>

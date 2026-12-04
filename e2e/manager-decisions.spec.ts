@@ -112,20 +112,20 @@ for (const executive of [false, true]) {
       await expect(managers.locator('dd').first()).toHaveText('12 h');
       await expect(managers.getByRole('row')).toHaveCount(5);
       await expect(page.getByText('Check the calendar data before changing meetings')).toBeVisible();
-      await expect(page.getByText('My results (visible only to me)')).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'My results', exact: true })).toHaveCount(0);
       if (page.viewportSize()!.width > 1024) {
         const [leftCard, rightCard] = await Promise.all([company.boundingBox(), managers.boundingBox()]);
         expect(leftCard!.y).toBeCloseTo(rightCard!.y);
         expect(rightCard!.x).toBeGreaterThan(leftCard!.x);
       }
     } else {
-      const personal = page.getByRole('heading', { name: 'My results (visible only to me)' }).locator('..');
+      const personal = page.getByRole('heading', { name: 'My results', exact: true }).locator('..');
       await expect(page.getByRole('heading', { name: 'My team excluding me' })).toBeVisible();
       await expect(personal).toBeVisible();
       await expect(personal.locator('dd').first()).toHaveText('8 h');
       const toggle = page.getByRole('checkbox', { name: 'Include me in the team workload cards' });
       await expect(toggle).not.toBeChecked();
-      await expect(toggle).toHaveAccessibleDescription(/does not change your private figures/);
+      await expect(toggle).toHaveAccessibleDescription(/does not change your own results/);
       await toggle.check();
       const team = page.getByRole('heading', { name: 'My team including me' }).locator('..');
       await expect(team).toBeVisible();

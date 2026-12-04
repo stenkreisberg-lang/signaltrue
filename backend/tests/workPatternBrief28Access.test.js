@@ -6,6 +6,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
+import ManagerAuditEvent from '../models/managerAuditEvent.js';
 import Team from '../models/team.js';
 import SavedBrief from '../models/workPatternBrief28.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -120,4 +121,46 @@ test('one archived report is used by delivery and UI, while a different tenant c
     .get(path)
     .set(bearer(alice, { impersonatedBy: 'support' }))
     .expect(403);
+  const master = await User.create({
+    name: 'Verified support admin',
+    email: 'master@example.com',
+    role: 'master_admin',
+    isMasterAdmin: true,
+    accountStatus: 'active',
+    password: 'testing-password123',
+  });
+  const claim = { impersonatedBy: String(master._id), impersonatingOrg: orgA.name };
+  await request(app)
+    .get(path)
+    .set(bearer(alice, { impersonatedBy: String(master._id) }))
+    .expect(403);
+  await request(app)
+    .get(path)
+    .set(bearer(alice, { ...claim, impersonatingOrg: orgB.name }))
+    .expect(403);
+  await request(app)
+    .get(path)
+    .set(bearer(alice, { ...claim, impersonatedBy: String(bob._id) }))
+    .expect(403);
+  await request(app)
+    .get(path)
+    .set(bearer(bob, { ...claim, impersonatingOrg: orgB.name }))
+    .expect(404);
+  const preview = await request(app).get(path).set(bearer(alice, claim)).expect(200);
+  expect(preview.body).toMatchObject({ supportPreview: true, report: { id: snapshot.id } });
+  expect(preview.headers['cache-control']).toMatch(/no-store/);
+  const previewEmail = await request(app)
+    .get(path + '&format=email')
+    .set(bearer(alice, claim))
+    .expect(200);
+  expect(previewEmail.text).toContain('Historical view A');
+  expect(
+    await ManagerAuditEvent.countDocuments({
+      orgId: orgA._id,
+      actorUserId: master._id,
+      action: 'support_preview_work_pattern_report',
+    })
+  ).toBe(2);
+  await User.updateOne({ _id: master._id }, { $set: { isMasterAdmin: false } });
+  await request(app).get(path).set(bearer(alice, claim)).expect(403);
 });

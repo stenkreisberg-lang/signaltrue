@@ -62,6 +62,7 @@ test('saved four-week report uses the chosen group and never turns a flagged val
               },
             ],
           },
+          supportPreview: true,
           history: [id, older].map((value) => ({
             id: value,
             periodStart: januaryDates.start,
@@ -74,6 +75,7 @@ test('saved four-week report uses the chosen group and never turns a flagged val
   });
   await page.goto('/app/overview');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('note')).toContainText('Superadmin preview.');
   await expect(
     page.getByRole('heading', { name: 'Check the calendar before drawing a conclusion' })
   ).toBeVisible();

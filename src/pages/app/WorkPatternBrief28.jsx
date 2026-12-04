@@ -117,7 +117,7 @@ function displayUser() {
   }
 }
 
-export function WorkPatternBrief28({ report, history, overview = false }) {
+export function WorkPatternBrief28({ report, history, overview = false, supportPreview = false }) {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
   const et = report.locale === 'et';
@@ -198,6 +198,14 @@ export function WorkPatternBrief28({ report, history, overview = false }) {
       section={overview ? t('Ülevaade', 'Overview') : t('Aruanded', 'Reports')}
     >
       <div className="wp28-main">
+        {supportPreview && (
+          <p className="wp28-notice" role="note">
+            {t(
+              'Superadmini eelvaade. Siin näed organisatsiooni koondandmeid. Vaade ei kinnita, mida üksik tiimijuht oma kontoga näeb.',
+              'Superadmin preview. This shows organisation-level results. It does not confirm what an individual team manager can see.'
+            )}
+          </p>
+        )}
         <div className="wp28-controls">
           <label>
             {t('Rühm', 'Group')}
