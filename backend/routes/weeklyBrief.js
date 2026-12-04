@@ -20,6 +20,7 @@ import { pickTeamMeasurement, evaluateFollowUpMeasurement } from '../services/we
 import { renderVisualWeeklyEmail } from '../services/visualWeeklyEmailService.js';
 import { rollingBriefOrg, getSavedRollingBrief, getLatestRollingBrief, listRollingBriefs } from '../services/workPatternBrief28.js';
 import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
+import { clientWorkPatternReport } from '../services/workPatternDecision.js';
 
 
 const router = express.Router();
@@ -101,7 +102,10 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requir
         return res.status(403).json({ code: 'SUPPORT_PREVIEW_ONLY', message: 'Not authorized' });
       }
     }
-    const report = requested ? await getSavedRollingBrief(org, requested) : await getLatestRollingBrief(org);
+    const options = { includeCalendarDiagnostics: supportPreview && req.query.format !== 'email' };
+    const report = requested
+      ? await getSavedRollingBrief(org, requested, options)
+      : await getLatestRollingBrief(org, options);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
     if (supportPreview) {
       await ManagerAuditEvent.create({
@@ -116,7 +120,14 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requir
       });
       return res.type('html').send(html);
     }
-    return res.json({ report, history: await listRollingBriefs(org), ...(supportPreview ? { supportPreview } : {}) });
+    return res.json({
+      report: clientWorkPatternReport(report),
+      history: await listRollingBriefs(org),
+      ...(supportPreview ? {
+        supportPreview,
+        ...(report.calendarExclusions ? { calendarDiagnostics: report.calendarExclusions } : {}),
+      } : {}),
+    });
   } catch (error) {
     console.error('[WeeklyBrief] Four-week view unavailable:', error.message);
     return res.status(500).json({ message: 'Unable to load four-week report' });

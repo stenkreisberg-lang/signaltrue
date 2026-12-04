@@ -1,6 +1,9 @@
 import { describe, expect, test } from '@jest/globals';
 import { rollingReportingWeeks } from '../utils/reportingPeriods.js';
-import { buildRollingWorkPatternSeries } from '../services/workPatternBrief28.js';
+import {
+  buildRollingWorkPatternSeries,
+  sanitizeLegacyCalendarPayload,
+} from '../services/workPatternBrief28.js';
 import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 
 const timezone = 'Europe/Tallinn';
@@ -42,37 +45,120 @@ describe('weekly delivery with a rolling four-week lookback', () => {
     expect((+w[3].end - +w[0].start) / 3600000).toBe(28 * 24 + 1);
   });
 
-  test('keeps long entries visible but does not publish an unverified comparison', () => {
+  test('filters oversized occurrences before measuring all weeks; retains exactly eight hours', () => {
     const weeks = windows('2026-12-01T08:00:00Z', 7);
     const events = weeks.flatMap((week, i) => {
       const stamp = +week.start + 12 * 3600000;
-      const duration = i === 6 ? 1635 : 60;
+      const real = i === 6 ? 480 : 60;
+      // The short copy of the large calendar occurrence must not restore it.
+      const copy = actor('b', 'long-' + i, stamp, 30);
+      const huge = actor('a', 'long-' + i, stamp, 480);
+      huge.metadata.startTime = new Date(stamp);
+      huge.metadata.endTime = new Date(stamp + 1635 * 60000);
       return [
-        actor('a', 'same-' + i, stamp, duration),
-        actor('b', 'same-' + i, stamp, duration),
+        actor('a', 'real-' + i, stamp, real),
+        actor('b', 'real-' + i, stamp, real),
+        huge,
+        copy,
         actor('outside', 'out-' + i, stamp, 2880),
         actor('a', 'chat-a-' + i, stamp, 0, 'message'),
         actor('b', 'chat-b-' + i, stamp, 0, 'message'),
       ];
     });
     const output = series(weeks, events);
-    expect(output.calendarReview).toEqual({ entryCount: 1, longestMinutes: 1635 });
+    expect(output.calendarQuality).toEqual({ status: 'filtered' });
+    expect(output.calendarReview).toBeNull();
+    expect(output.internalCalendarExclusions).toHaveLength(7);
+    expect(output.internalCalendarExclusions.at(-1)).toMatchObject({
+      entryCount: 1,
+      maximumMinutes: 1635,
+    });
     expect(output.metrics[0]).toMatchObject({
-      current: 27.3,
-      previous: null,
+      current: 8,
+      previous: 1,
       baseline: 1,
-      status: 'review',
+      status: 'comparable',
       contributors: 2,
       points: [
         { value: 1 },
         { value: 1 },
         { value: 1 },
-        { value: 27.3, flagged: true, continuous: false },
+        { value: 8, flagged: false, continuous: true },
       ],
     });
-    expect(output.metrics[1].status).toBe('review');
+    expect(output.metrics[1].status).toBe('comparable');
     expect(output.metrics[2].status).toBe('comparable');
-    expect(JSON.stringify(output)).not.toContain('same-6');
+    expect(JSON.stringify(output)).not.toContain('long-6');
+  });
+
+  test('applies the contributor floor again after exclusions; chat is not suppressed', () => {
+    const weeks = windows('2026-12-01T08:00:00Z', 7);
+    const stamp = +weeks.at(-1).start + 13 * 3600000;
+    const output = series(weeks, [
+      actor('a', 'a', stamp, 60),
+      actor('b', 'b', stamp, 481),
+      actor('a', 'chat-a', stamp, 0, 'message'),
+      actor('b', 'chat-b', stamp, 0, 'message'),
+    ]);
+    expect(output.metrics[0]).toMatchObject({
+      current: null,
+      contributors: null,
+      status: 'unavailable',
+    });
+    expect(output.metrics[1]).toMatchObject({
+      current: null,
+      contributors: null,
+      status: 'unavailable',
+    });
+    expect(output.metrics[2].current).not.toBeNull();
+  });
+
+  test('historical fallback removes flagged numbers and comparisons without modifying original', () => {
+    const stale = {
+      groups: [
+        {
+          key: 'organisation',
+          calendarReview: { entryCount: 1, longestMinutes: 1600 },
+          nextAction: 'Investigate the long meeting',
+          metrics: [
+            {
+              key: 'meeting_hours',
+              current: 27,
+              previous: null,
+              baseline: 1,
+              status: 'review',
+              contributors: 22,
+              sources: ['Outlook'],
+              meetingBreakdown: { recurring: 3, other: 24 },
+              points: [
+                { value: 1, flagged: false },
+                { value: 8, flagged: true },
+                { value: 2, flagged: false, continuous: true },
+                { value: 27, flagged: true },
+              ],
+            },
+            { key: 'after_hours', current: 7 },
+          ],
+        },
+      ],
+    };
+    const corrected = sanitizeLegacyCalendarPayload(stale);
+    const group = corrected.groups[0];
+    expect(group.calendarQuality).toEqual({ status: 'historical_unverified' });
+    expect(group.calendarReview).toBeNull();
+    expect(group.nextAction).toBeUndefined();
+    expect(group.metrics[0]).toMatchObject({
+      current: null,
+      previous: null,
+      baseline: null,
+      contributors: null,
+      sources: [],
+      status: 'unavailable',
+      points: [{ value: 1 }, { value: null }, { value: 2, continuous: false }, { value: null }],
+    });
+    expect(group.metrics[0].meetingBreakdown).toBeUndefined();
+    expect(group.metrics[1].current).toBe(7);
+    expect(stale.groups[0].metrics[0].current).toBe(27);
   });
 
   test('withholds small cohorts and breaks comparisons when coverage changes', () => {

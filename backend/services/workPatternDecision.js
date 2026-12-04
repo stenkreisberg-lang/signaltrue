@@ -133,8 +133,8 @@ export function describeWorkPatternDecision(group, locale) {
             ),
         action: limited
           ? t(
-              'Kontrolli puuduvate näitajate andmeallikaid ja vaata tulemust järgmises aruandes.',
-              'Check the sources for missing measures and review the next report.'
+              'Ülejäänud näitajad ilmuvad, kui andmeid on piisavalt.',
+              'The remaining measures will appear when enough data is available.'
             )
           : t(
               'Praegu pole nende näitajate põhjal vaja uut muudatust teha.',
@@ -150,8 +150,68 @@ export function describeWorkPatternDecision(group, locale) {
           'There may be insufficient data, or the weeks may differ in sources or the people measured.'
         ),
         action: t(
-          'Personalijuht kontrollib andmeallikaid ja tiimide koosseisu. Ära tõlgenda puuduvaid näitajaid nullina.',
-          'HR checks data sources and team membership. Do not read missing values as zero.'
+          'Praegu pole nende näitajate põhjal vaja töökorraldust muuta.',
+          'No change to working practices is recommended on the basis of these measures.'
         ),
       };
+}
+
+// Publishing boundary for the dashboard and email. Historical reports created
+// before automatic validation may still contain flagged measurements; retain
+// their saved source, but never render those values or tell clients to fix them.
+export function clientWorkPatternGroup(group, locale) {
+  const clean = {
+    key: group.key,
+    metrics: (group.metrics || []).map((metric) => {
+      const flaggedPoints = metric.points || [];
+      const withheld = metric.status === 'review' || flaggedPoints.at(-1)?.flagged === true;
+      const points = flaggedPoints.map((point, index) => {
+        const unsafe = point.flagged || (withheld && index === flaggedPoints.length - 1);
+        return {
+          start: point.start,
+          end: point.end,
+          value: unsafe || !Number.isFinite(point.value) ? null : point.value,
+          continuous: !unsafe && point.continuous === true,
+        };
+      });
+      const comparisonValid =
+        metric.status === 'comparable' && !withheld && metric.points?.at(-2)?.flagged !== true;
+      return {
+        key: metric.key,
+        unit: metric.unit,
+        points,
+        current: withheld || !Number.isFinite(metric.current) ? null : metric.current,
+        previous: comparisonValid && Number.isFinite(metric.previous) ? metric.previous : null,
+        baseline: withheld ? null : metric.baseline,
+        contributors: withheld ? null : metric.contributors,
+        population: metric.population,
+        sources: withheld ? [] : metric.sources || [],
+        status: withheld
+          ? 'unavailable'
+          : comparisonValid
+            ? 'comparable'
+            : metric.status === 'comparable'
+              ? 'different_coverage'
+              : metric.status,
+        ...(!withheld && metric.meetingBreakdown
+          ? { meetingBreakdown: metric.meetingBreakdown }
+          : {}),
+      };
+    }),
+  };
+  return { ...clean, decision: describeWorkPatternDecision(clean, locale) };
+}
+
+export function clientWorkPatternReport(report) {
+  const { id, orgName, timezone, locale, periodStart, periodEnd, latestWeekStart } = report;
+  return {
+    id,
+    orgName,
+    timezone,
+    locale,
+    periodStart,
+    periodEnd,
+    latestWeekStart,
+    groups: report.groups.map((group) => clientWorkPatternGroup(group, locale)),
+  };
 }

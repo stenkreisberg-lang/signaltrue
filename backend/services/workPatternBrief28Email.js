@@ -1,4 +1,4 @@
-import { describeWorkPatternDecision, workPatternLabels as labels } from './workPatternDecision.js';
+import { clientWorkPatternGroup, workPatternLabels as labels } from './workPatternDecision.js';
 
 const esc = (v) =>
   String(v ?? '').replace(
@@ -23,12 +23,10 @@ export function renderWorkPatternBrief28Email(
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const fmt = (v, unit) =>
     Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : ' h') : '—';
-  const organization = report.groups[0];
-  const decision =
-    organization.decision || describeWorkPatternDecision(organization, report.locale);
+  const organization = clientWorkPatternGroup(report.groups[0], report.locale);
+  const decision = organization.decision;
   const status = (m) =>
     ({
-      review: t('Vajab andmekontrolli', 'Needs data review'),
       unavailable: t('Andmeid pole piisavalt', 'Insufficient data'),
       different_coverage: t('Eelmine nädal ei ole võrreldav', 'Prior week is not comparable'),
     })[m.status];
@@ -48,7 +46,7 @@ export function renderWorkPatternBrief28Email(
       '<br><span aria-hidden="true" style="display:inline-block;height:3px;width:' +
       width +
       'px;background:' +
-      (point.flagged ? '#aa762b' : '#236caa') +
+      '#236caa' +
       ';"></span>'
     );
   };
@@ -75,12 +73,11 @@ export function renderWorkPatternBrief28Email(
           .map((point, i) =>
             cell(
               '<span style="color:' +
-                (point.flagged ? '#80500d' : '#182b38') +
+                '#182b38' +
                 ';font-weight:' +
                 (i === 3 ? 'bold' : 'normal') +
                 ';">' +
                 esc(fmt(point.value, m.unit)) +
-                (point.flagged ? ' *' : '') +
                 '</span>' +
                 bar(point, m),
               'text-align:right;white-space:nowrap;'
@@ -90,7 +87,7 @@ export function renderWorkPatternBrief28Email(
         '</tr>' +
         (status(m)
           ? '<tr><td colspan="5" style="padding:4px;color:' +
-            (m.status === 'review' ? '#80500d' : '#516773') +
+            '#516773' +
             ';font-size:11px;">' +
             esc(status(m)) +
             '</td></tr>'
@@ -122,9 +119,7 @@ export function renderWorkPatternBrief28Email(
     ) +
     '</p>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:14px;background:' +
-    (decision.kind === 'calendar_check' || decision.kind === 'verify_coverage'
-      ? '#fff4db'
-      : '#ecf7f3') +
+    (decision.kind === 'verify_coverage' ? '#fff4db' : '#ecf7f3') +
     ';"><h2 style="margin:0 0 10px;font-size:19px;color:#182b38;">' +
     esc(decision.headline) +
     '</h2><p style="font-size:14px;margin:6px 0;"><strong>' +

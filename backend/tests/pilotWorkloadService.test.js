@@ -135,9 +135,13 @@ describe('completed four-week workload history', () => {
     expect(JSON.stringify(history)).not.toMatch(/outside|cohort|counts|actor|three/);
   });
 
-  test('marks both ends of a suspect comparison and hides below-floor bins with or without the viewer', () => {
+  test('excludes overlong records before measuring privacy or comparing usable weeks', () => {
+    let discardedRows = 0;
     const history = buildPilotWorkloadHistory({
       ...input,
+      onDiscardedLongEntry: () => {
+        discardedRows += 1;
+      },
       events: [
         at(0, meeting('one', 'a', 60)),
         at(0, meeting('manager', 'b', 180)),
@@ -147,19 +151,25 @@ describe('completed four-week workload history', () => {
         at(2, meeting('two', 'f', 60)),
         at(3, meeting('one', 'g', 60)),
         at(3, meeting('two', 'h', 60)),
+        at(3, meeting('two', 'h', 1440)),
       ],
     });
+    expect(discardedRows).toBe(2);
     expect(history.weeks[0].groups).toEqual({
       team: { meetingHours: null, messages: null },
       teamIncludingMe: { meetingHours: null, messages: null },
       personal: { meetingHours: 3, messages: null },
     });
+    expect(history.weeks[1].groups.team.meetingHours).toBeNull();
+    expect(history.weeks[1].groups.teamIncludingMe.meetingHours).toBeNull();
     expect(history.weeks.map((week) => week.comparisons.team.meetingHours)).toEqual([
       'unavailable',
-      'review',
-      'review',
+      'unavailable',
+      'no_baseline',
       'comparable',
     ]);
+    expect(history.weeks.map((week) => week.groups.team.meetingHours)).toEqual([null, null, 1, 1]);
+    expect(JSON.stringify(history)).not.toMatch(/discard|review|1440|490/);
   });
 
   test('drops partial oldest bins at the query cap, retaining full newer bins', () => {

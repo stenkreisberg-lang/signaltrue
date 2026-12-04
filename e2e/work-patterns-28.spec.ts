@@ -11,7 +11,7 @@ test('saved four-week report uses the chosen group and never turns a flagged val
     start: new Date(+new Date(januaryDates.start) + days * 86_400_000).toISOString(),
     value: [21.3, 18, 19.3, 42.7][index],
     flagged: index === 3,
-    continuous: index > 0 && index < 3,
+    continuous: index === 1,
   }));
   const main = {
     key: 'meeting_hours',
@@ -58,7 +58,19 @@ test('saved four-week report uses the chosen group and never turns a flagged val
               },
               {
                 key: 'managers',
-                metrics: [{ ...main, current: 8, status: 'comparable', previous: 9 }],
+                metrics: [
+                  {
+                    ...main,
+                    current: 8,
+                    status: 'comparable',
+                    previous: 9,
+                    points: points.map((p, i) => ({
+                      ...p,
+                      value: [7, 9, 9, 8][i],
+                      flagged: false,
+                    })),
+                  },
+                ],
               },
             ],
           },
@@ -77,15 +89,20 @@ test('saved four-week report uses the chosen group and never turns a flagged val
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await expect(page.getByRole('note')).toContainText('Superadmin preview.');
   await expect(
-    page.getByRole('heading', { name: 'Check the calendar before drawing a conclusion' })
+    page.getByRole('heading', { name: 'Review the latest week’s measures' })
   ).toBeVisible();
   await expect(
     page.getByRole('link', { name: 'Open this exact four-week report' })
   ).toHaveAttribute('href', '/app/latest-brief?report=' + id + '&group=organisation');
   await page.getByRole('link', { name: 'Open this exact four-week report' }).click();
   await expect(page.getByRole('heading', { name: 'How did work patterns change?' })).toBeVisible();
-  await expect(page.getByText('42.7 h', { exact: true })).toBeVisible();
-  await expect(page.getByText(/27 h 15 min/)).toBeVisible();
+  await expect(
+    page.getByText(/42\.7 h|27 h 15 min|Needs data review|Check the calendar/)
+  ).toHaveCount(0);
+  const trend = page.getByRole('img', { name: 'Scheduled meeting time per calendar contributor' });
+  await expect(trend.locator('[data-trend-segment="comparable"]')).toHaveCount(1);
+  await expect(trend.locator('[data-trend-segment="different-coverage"]')).toHaveCount(1);
+  await expect(trend.locator('circle')).toHaveCount(3);
   await page.locator('summary').getByText('What does this mean?').click();
   await expect(page.getByText(/Does not measure attendance/)).toBeVisible();
   const dimensions = await page.evaluate(() => [

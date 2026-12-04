@@ -53,7 +53,7 @@ export async function workloadRoster(orgId) {
 
 // One row per person internally. Only measurements, never identifiers or counts of
 // contributors, are serialized. A missing source is not equivalent to zero activity.
-export function recordActorWorkload(events) {
+export function recordActorWorkload(events, onDiscardedLongEntry) {
   const people = new Map();
   for (const event of events) {
     const id = asId(event.actorUserId);
@@ -64,7 +64,6 @@ export function recordActorWorkload(events) {
         messages: new Set(),
         meetingSources: new Set(),
         messagingSources: new Set(),
-        longMeeting: false,
       });
     }
     const data = people.get(id);
@@ -86,6 +85,10 @@ export function recordActorWorkload(events) {
             ? (new Date(m.endTime) - new Date(m.startTime)) / 60_000
             : 0;
       if (!Number.isFinite(minutes) || minutes <= 0) continue;
+      if (minutes > LONG_CALENDAR_ENTRY_MINUTES) {
+        onDiscardedLongEntry?.();
+        continue;
+      }
       const key =
         m.meetingInstanceIdHash ||
         m.meetingIdHash ||
@@ -93,7 +96,6 @@ export function recordActorWorkload(events) {
         asId(event._id);
       data.meetings.set(key, Math.max(data.meetings.get(key) || 0, minutes));
       data.meetingSources.add(event.source);
-      if (minutes > LONG_CALENDAR_ENTRY_MINUTES) data.longMeeting = true;
     } else if (event.eventType === 'message' && MESSAGING.includes(event.source)) {
       data.messages.add(event.source + ':' + (external || asId(event._id)));
       data.messagingSources.add(event.source);
@@ -173,6 +175,7 @@ export function buildPilotWorkloadHistory({
   viewerId,
   minimum,
   incompleteFrom,
+  onDiscardedLongEntry,
 }) {
   const groupInput = { people, managerIds, viewerId, minimum };
   const groups = scope
@@ -185,7 +188,8 @@ export function buildPilotWorkloadHistory({
     const actors = recordActorWorkload(
       unavailable
         ? []
-        : events.filter((event) => +event.timestamp >= +start && +event.timestamp < +end)
+        : events.filter((event) => +event.timestamp >= +start && +event.timestamp < +end),
+      onDiscardedLongEntry
     );
     const values = scopedValues(actors, groups);
     const evidence = Object.fromEntries(
@@ -211,10 +215,6 @@ export function buildPilotWorkloadHistory({
                             : actors.get(id).messagingSources),
                         ].sort(),
                       ]),
-              flagged:
-                values[group][metric] != null &&
-                metric === 'meetingHours' &&
-                ids.some((id) => actors.get(id)?.longMeeting),
             },
           ])
         ),
@@ -232,15 +232,13 @@ export function buildPilotWorkloadHistory({
             const previous = i ? rows[i - 1].evidence[group][metric] : null;
             return [
               metric,
-              current.flagged || (current.cohort && previous?.flagged)
-                ? 'review'
-                : current.cohort == null
-                  ? 'unavailable'
-                  : previous?.cohort && sameScope(current.cohort, previous.cohort)
-                    ? 'comparable'
-                    : previous?.cohort
-                      ? 'different_coverage'
-                      : 'no_baseline',
+              current.cohort == null
+                ? 'unavailable'
+                : previous?.cohort && sameScope(current.cohort, previous.cohort)
+                  ? 'comparable'
+                  : previous?.cohort
+                    ? 'different_coverage'
+                    : 'no_baseline',
             ];
           })
         ),
@@ -305,19 +303,25 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
     .limit(MAX_EVENTS + 1)
     .maxTimeMS(8000)
     .lean();
-  return {
-    periodStart,
-    periodEnd,
-    timezone: config.timezone,
-    ...buildPilotWorkloadHistory({
-      weeks,
-      events: events.slice(0, MAX_EVENTS),
-      scope,
-      people,
-      managerIds,
-      viewerId,
-      minimum: config.minimum,
-      incompleteFrom: events[MAX_EVENTS]?.timestamp,
-    }),
-  };
+  let discardedLongEntries = 0;
+  const history = buildPilotWorkloadHistory({
+    weeks,
+    events: events.slice(0, MAX_EVENTS),
+    scope,
+    people,
+    managerIds,
+    viewerId,
+    minimum: config.minimum,
+    incompleteFrom: events[MAX_EVENTS]?.timestamp,
+    onDiscardedLongEntry: () => {
+      discardedLongEntries += 1;
+    },
+  });
+  if (discardedLongEntries > 0) {
+    // Operations-only summary; no event, person, team or tenant detail is logged.
+    console.info('[pilot-workload] Excluded calendar rows longer than one workday', {
+      discardedRows: discardedLongEntries,
+    });
+  }
+  return { periodStart, periodEnd, timezone: config.timezone, ...history };
 }
