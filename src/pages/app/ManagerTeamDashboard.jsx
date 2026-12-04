@@ -11,6 +11,7 @@ import {
   ReferenceLine,
 } from 'recharts';
 import api from '../../utils/api';
+import PilotWorkload from '../../components/app/PilotWorkload';
 import AppShell from '../../components/app/AppShell';
 
 const panel = 'rounded-xl border bg-white p-5';
@@ -519,6 +520,7 @@ function TeamReport({ team, locale, teamChanged, onPreference }) {
 export default function ManagerTeamDashboard() {
   const [teams, setTeams] = useState(null),
     [selected, setSelected] = useState(''),
+    [pilot, setPilot] = useState(null),
     [locale, setLocale] = useState('en'),
     [failed, setFailed] = useState(false),
     [deliveries, setDeliveries] = useState(null),
@@ -532,6 +534,7 @@ export default function ManagerTeamDashboard() {
       .then(({ data }) => {
         if (active) {
           setLocale(data.locale || 'en');
+          setPilot(data.pilotWorkload || null);
           setTeams(data.teams);
           setSelected(data.teams[0]?.teamId || '');
         }
@@ -567,15 +570,40 @@ export default function ManagerTeamDashboard() {
   } catch {
     /* Invalid cached display profile. */
   }
+  const heading = pilot?.executive
+    ? et
+      ? 'Juhtkonna töökoormus'
+      : 'Leadership workload'
+    : et
+      ? 'Minu tiim'
+      : 'My team';
+  const teamSelect = team ? (
+    <label>
+      {et ? 'Tiim' : 'Team'}{' '}
+      <select
+        aria-label={et ? 'Tiim' : 'Team'}
+        className={control}
+        value={selected}
+        onChange={(e) => setSelected(e.target.value)}
+      >
+        {teams.map((v) => (
+          <option key={v.teamId} value={v.teamId}>
+            {v.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  ) : null;
   return (
-    <AppShell user={user} mode="manager" locale={locale} section={et ? 'Minu tiim' : 'My team'}>
+    <AppShell user={user} mode="manager" locale={locale} section={heading}>
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap justify-between gap-3">
-          <h1 className="text-3xl font-bold">{team?.name || (et ? 'Minu tiim' : 'My team')}</h1>
+          <h1 className="text-3xl font-bold">{team?.name || heading}</h1>
           <Link className={control} to="/dashboard">
             {et ? 'Tagasi konto juurde' : 'Back to account'}
           </Link>
         </header>
+        {pilot?.executive && <PilotWorkload executive locale={locale} />}
         {failed ? (
           <p role="alert">
             {et ? 'Ligipääsu kontroll ebaõnnestus.' : 'Could not verify team access.'}{' '}
@@ -586,39 +614,43 @@ export default function ManagerTeamDashboard() {
         ) : !teams ? (
           <p role="status">{et ? 'Kontrollin ligipääsu…' : 'Verifying team access…'}</p>
         ) : !team ? (
-          <p className={panel}>
-            {et
-              ? 'Sul puudub aktiivne tiimijuhi ligipääs. Ligipääsu saamiseks pöördu personalijuhi poole.'
-              : 'No active manager appointment. Contact HR to request access.'}
-          </p>
+          !pilot?.executive && (
+            <p className={panel}>
+              {et
+                ? 'Sul puudub aktiivne tiimijuhi ligipääs. Ligipääsu saamiseks pöördu personalijuhi poole.'
+                : 'No active manager appointment. Contact HR to request access.'}
+            </p>
+          )
         ) : (
-          <TeamReport
-            key={selected}
-            team={team}
-            locale={locale}
-            onPreference={(id, checked) =>
-              setTeams((list) =>
-                list.map((v) => (v.teamId === id ? { ...v, weeklyEmailEnabled: checked } : v))
-              )
-            }
-            teamChanged={
-              <label>
-                {et ? 'Tiim' : 'Team'}{' '}
-                <select
-                  aria-label={et ? 'Tiim' : 'Team'}
-                  className={control}
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
-                >
-                  {teams.map((v) => (
-                    <option key={v.teamId} value={v.teamId}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            }
-          />
+          <>
+            {pilot?.teams && (
+              <>
+                {teamSelect}
+                <PilotWorkload key={selected} teamId={selected} locale={locale} />
+                <h2 className="text-xl font-bold">
+                  {et
+                    ? 'Varasemad tiimiaruanded ja tegevused'
+                    : 'Existing team reports and actions'}
+                </h2>
+                <p className="app-muted">
+                  {et
+                    ? 'Ülal olev valik ei muuda neid aruandeid.'
+                    : 'The setting above does not change these reports.'}
+                </p>
+              </>
+            )}
+            <TeamReport
+              key={selected}
+              team={team}
+              locale={locale}
+              onPreference={(id, checked) =>
+                setTeams((list) =>
+                  list.map((v) => (v.teamId === id ? { ...v, weeklyEmailEnabled: checked } : v))
+                )
+              }
+              teamChanged={pilot?.teams ? null : teamSelect}
+            />
+          </>
         )}
         <section id="reports" className={panel}>
           <h2 className="text-lg font-bold">

@@ -12,6 +12,7 @@ import ManagerAssignment from '../models/managerAssignment.js';
 import ManagerInvitation from '../models/managerInvitation.js';
 import ManagerWorkAction from '../models/managerWorkAction.js';
 import { managerInvitationEmail } from '../services/managerInvitationEmail.js';
+import { loadPilotWorkload, pilotWorkloadConfig } from '../services/pilotWorkloadService.js';
 import { assertScopedManager, createScopedAction, getScopedTeamMeasurements, hashSecret, loadManagerRoster,
   managerAudit, normalizeEmail, hashInvitedEmail,
   resolveOrgMinimum, secureToken, MANAGER_TERMS_VERSION } from '../services/managerIntelligenceService.js';
@@ -224,8 +225,11 @@ router.post('/invitations/respond',async(req,res)=>{
 router.get('/me/teams',async(req,res)=>{
   const user=await loadOrgUser(req);
   if (!user) return noStore(res).json({teams:[]});
-  const [teams,config]=await Promise.all([loadManagerRoster(req),resolveOrgMinimum(user.orgId)]);
-  noStore(res).json({teams,locale:config.locale});
+  const [teams,config,pilot]=await Promise.all([
+    loadManagerRoster(req),resolveOrgMinimum(user.orgId),pilotWorkloadConfig(user.orgId),
+  ]);
+  noStore(res).json({teams,locale:config.locale,
+    ...(pilot && !req.user.impersonatedBy ? {pilotWorkload:{teams: true, executive:pilot.executiveUserId===id(user._id)}} : {})});
 });
 router.patch('/me/preferences',async(req,res)=>{
   const user=await loadOrgUser(req);
@@ -258,6 +262,28 @@ router.get('/admin/teams/:teamId/trends', requireAdmin, async(req,res) => {
   const data=await getScopedTeamMeasurements({orgId:req.managerAdmin.orgId,
     team, minimum, locale});
   return noStore(res).json(data);
+});
+router.get('/me/leadership-workload', async (req, res) => {
+  noStore(res);
+  if (req.user.impersonatedBy) return res.status(403).json({ message: 'Not authorized' });
+  const user = await loadOrgUser(req);
+  if (!user || id(req.user.orgId) !== id(user.orgId))
+    return res.status(403).json({ message: 'Not authorized' });
+  const config = await pilotWorkloadConfig(user.orgId);
+  if (!config || config.executiveUserId !== id(user._id))
+    return res.status(403).json({ message: 'Not authorized' });
+  return res.json(await loadPilotWorkload({ orgId: user.orgId, config, viewerId: user._id }));
+});
+router.get('/teams/:teamId/workload', async (req, res) => {
+  noStore(res);
+  if (req.user.impersonatedBy) return res.status(403).json({ message: 'Not authorized' });
+  const scope = await assertScopedManager(req, req.params.teamId);
+  if (!scope || id(req.user.orgId) !== id(scope.user.orgId))
+    return res.status(403).json({ message: 'Not authorized for this team' });
+  const config = await pilotWorkloadConfig(scope.user.orgId);
+  if (!config || scope.team.structure?.source !== 'hr' || !scope.team.structure?.verifiedAt)
+    return res.status(403).json({ message: 'Not authorized for this workload view' });
+  return res.json(await loadPilotWorkload({ orgId: scope.user.orgId, config, scope, viewerId: scope.user._id }));
 });
 router.get('/teams/:teamId/trends',async(req,res)=>{
   const scope=await assertScopedManager(req,req.params.teamId);
