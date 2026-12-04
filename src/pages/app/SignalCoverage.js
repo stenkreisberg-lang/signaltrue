@@ -4,6 +4,34 @@ import { CheckCircle2, Database, Lock, ShieldCheck } from 'lucide-react';
 import AppShell, { PageHeader } from '../../components/app/AppShell';
 import api from '../../utils/api';
 import { getAuthenticatedContext } from '../../utils/authContext';
+import { Link, useLocation } from 'react-router-dom';
+
+export const sourceNextStep = (state) => {
+  if (state === 'measuring')
+    return [
+      'Check your report for the team and dates you want to compare.',
+      'Kontrolli aruandest, kas valitud tiimi ja perioodi andmeid saab võrrelda.',
+    ];
+  if (['unmapped', 'unattributed_events'].includes(state))
+    return [
+      'Check whether people are linked to the right teams.',
+      'Kontrolli, kas töötajad on seotud õige tiimiga.',
+    ];
+  if (state === 'needs_admin')
+    return [
+      'Ask your Microsoft administrator to verify the permissions.',
+      'Palu Microsofti administraatoril õigused üle kontrollida.',
+    ];
+  if (state === 'disconnected')
+    return [
+      'Connect the source in settings if you expect it in reports.',
+      'Kui allikas peaks aruandes kajastuma, ühenda see seadetes.',
+    ];
+  return [
+    'Check the last sync and whether new events are arriving.',
+    'Kontrolli viimast andmete uuendust ja seda, kas allikast saabub uusi sündmusi.',
+  ];
+};
 
 export default function SignalCoverage() {
   const [user, setUser] = useState(null);
@@ -42,16 +70,34 @@ export default function SignalCoverage() {
     };
   }, []);
 
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (!status.loading && ['source-status'].includes(id)) {
+      document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [hash, status.loading]);
+
   const locale = user?.reportLanguage || 'en';
   const t = adminTranslator(locale);
+  const tr = (en, et) => (locale === 'et' ? et : en);
   const format = locale === 'et' ? 'et-EE' : 'en-GB';
   const count = (value) =>
     Number.isFinite(value) ? value.toLocaleString(format) : t('Unavailable');
   const connected = status.sources.filter((source) => {
-    return ['connected', 'measuring'].includes(source.status);
+    return (
+      source.measurementStatus?.verified === true ||
+      ['connected', 'measuring'].includes(source.status)
+    );
   }).length;
   const measuredSources = status.sources.filter(
     (source) => source.measurementStatus?.verified === true
+  ).length;
+
+  const connectedWithoutEvidence = status.sources.filter(
+    (source) =>
+      ['connected', 'measuring'].includes(source.status) &&
+      source.measurementStatus?.verified !== true
   ).length;
 
   const getSourceStatus = (source) => {
@@ -62,7 +108,7 @@ export default function SignalCoverage() {
     if (measurement?.state === 'disconnected') {
       return { label: t('Not connected'), className: 'status-muted' };
     }
-    return { label: t(measurement?.label || t('Not verified')), className: 'status-warn' };
+    return { label: t(measurement?.label || 'Not verified'), className: 'status-warn' };
   };
 
   return (
@@ -99,7 +145,33 @@ export default function SignalCoverage() {
           </div>
         </div>
       </section>
-      <section className="coverage-grid">
+      <section className="app-panel border-teal-200" aria-labelledby="team-report-coverage">
+        <h2 id="team-report-coverage">
+          {tr('Can I use these figures in my report?', 'Kas neid arve saab aruandes kasutada?')}
+        </h2>
+        <p className="app-muted">
+          {tr(
+            'This page checks sources across the organisation in the last seven days. It does not confirm that a particular team or four-week report has enough comparable data. Missing or hidden figures do not mean zero activity.',
+            'Siin kontrollitakse kogu organisatsiooni andmeallikaid viimase seitsme päeva kohta. See ei kinnita, et kindla tiimi või nelja nädala aruande andmeid saab võrrelda. Kuvamata näitaja ei tähenda, et tegevusi polnud.'
+          )}
+        </p>
+        {!status.loading && !status.error && connectedWithoutEvidence > 0 && (
+          <p className="mt-2 font-semibold text-amber-900">
+            {tr(
+              'Connected sources without verified recent activity: ',
+              'Ühendatud allikaid, mille hiljutised andmed pole kinnitatud: '
+            )}
+            {connectedWithoutEvidence}
+          </p>
+        )}
+        <Link
+          className="mt-2 inline-block font-semibold text-teal-800 underline"
+          to="/app/latest-brief"
+        >
+          {tr('Check figures for your report', 'Kontrolli oma aruande näitajaid')}
+        </Link>
+      </section>
+      <section id="source-status" className="coverage-grid scroll-mt-24">
         <div className="app-panel">
           <h2>{t('Source verification')}</h2>
           <p className="app-muted">
@@ -149,6 +221,19 @@ export default function SignalCoverage() {
                       {source.measurementStatus?.reason && (
                         <small>{t(source.measurementStatus.reason)}</small>
                       )}
+                      <small className="mt-1 font-semibold">
+                        {tr(...sourceNextStep(source.measurementStatus?.state))}
+                        {['unmapped', 'unattributed_events'].includes(
+                          source.measurementStatus?.state
+                        ) && (
+                          <>
+                            {' '}
+                            <Link to="/app/employees#employee-mapping" className="underline">
+                              {tr('Employee mapping', 'Töötajate tiimid')}
+                            </Link>
+                          </>
+                        )}
+                      </small>
                     </div>
                     <span className={sourceStatus.className}>{sourceStatus.label}</span>
                   </div>

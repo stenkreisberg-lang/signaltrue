@@ -193,6 +193,47 @@ describe('Work Network analysis', () => {
     expect(JSON.stringify(result)).not.toMatch(/e1|s1|shared-growth-channel/);
   });
 
+  test('separates calendar from chat and never borrows the calendar contributor count for chat', () => {
+    const people = ['e1', 'e2', 'e3', 'p1', 'p2', 'p3'];
+    const currentEvents = [
+      ...meetingCopies('a', people),
+      ...meetingCopies('b', people),
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ...channelMessage('solo', 'e1', index),
+        targetUserId: ['p1', 'p2', 'p3', 'p4'][index % 4],
+      })),
+    ];
+    const previousEvents = [
+      ...meetingCopies('before-a', people),
+      ...meetingCopies('before-b', people),
+      ...meetingCopies('before-c', people),
+    ];
+
+    const report = analyze({ currentEvents, previousEvents });
+    expect(report.actualEdges[0]).toMatchObject({
+      meetingEvidence: { value: 1, difference: -0.5, sourceLabels: ['Outlook calendar'] },
+      messageEvidence: null,
+    });
+
+    const sameVolumeDifferentPeople = [
+      ...meetingCopies('changed-a', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3']),
+      ...meetingCopies('changed-b', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3']),
+    ];
+    expect(
+      analyze({ currentEvents, previousEvents: sameVolumeDifferentPeople }).actualEdges[0]
+        .meetingEvidence.difference
+    ).toBeNull();
+  });
+
+  test('reports sufficiently supported chat activity without inventing meeting hours', () => {
+    const actors = ['e1', 'e2', 'e3', 'e4', 'p1', 'p2', 'p3', 'p4', 'e1', 'p1'];
+    const currentEvents = actors.map((actor, index) => channelMessage('working', actor, index));
+    expect(analyze({ currentEvents }).actualEdges[0]).toMatchObject({
+      meetingEvidence: null,
+      messageEvidence: { value: 10, difference: null, sourceLabels: ['Slack'] },
+    });
+  });
+
   test('suppresses the observed map when user-to-team coverage is below 80%', () => {
     const data = baseData();
     const unmapped = Array.from({ length: 8 }, (_, index) => user(`u${index + 1}`, null));

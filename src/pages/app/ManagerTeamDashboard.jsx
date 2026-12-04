@@ -570,6 +570,7 @@ export default function ManagerTeamDashboard() {
   } catch {
     /* Invalid cached display profile. */
   }
+  const teamReports = useRef(null);
   const heading = pilot?.executive
     ? et
       ? 'Juhtkonna töökoormus'
@@ -598,7 +599,9 @@ export default function ManagerTeamDashboard() {
     <AppShell user={user} mode="manager" locale={locale} section={heading}>
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap justify-between gap-3">
-          <h1 className="text-3xl font-bold">{team?.name || heading}</h1>
+          <h1 className="text-3xl font-bold">
+            {pilot?.executive ? heading : team?.name || heading}
+          </h1>
           <Link className={control} to="/dashboard">
             {et ? 'Tagasi konto juurde' : 'Back to account'}
           </Link>
@@ -621,36 +624,59 @@ export default function ManagerTeamDashboard() {
                 : 'No active manager appointment. Contact HR to request access.'}
             </p>
           )
-        ) : (
+        ) : pilot?.teams ? (
           <>
-            {pilot?.teams && (
-              <>
-                {teamSelect}
-                <PilotWorkload key={selected} teamId={selected} locale={locale} />
-                <h2 className="text-xl font-bold">
-                  {et
-                    ? 'Varasemad tiimiaruanded ja tegevused'
-                    : 'Existing team reports and actions'}
-                </h2>
-                <p className="app-muted">
-                  {et
-                    ? 'Ülal olev valik ei muuda neid aruandeid.'
-                    : 'The setting above does not change these reports.'}
-                </p>
-              </>
-            )}
-            <TeamReport
+            {teams.length > 1 && teamSelect}
+            <PilotWorkload
               key={selected}
-              team={team}
+              teamId={selected}
               locale={locale}
-              onPreference={(id, checked) =>
-                setTeams((list) =>
-                  list.map((v) => (v.teamId === id ? { ...v, weeklyEmailEnabled: checked } : v))
-                )
-              }
-              teamChanged={pilot?.teams ? null : teamSelect}
+              onOpenTeamActions={() => {
+                const details = teamReports.current;
+                if (!details) return;
+                details.open = true;
+                const target =
+                  details.querySelector('#actions h2') || details.querySelector('summary');
+                if (target) {
+                  target.tabIndex = -1;
+                  target.focus();
+                  target.scrollIntoView({ block: 'start' });
+                }
+              }}
             />
+            <details className={panel} ref={teamReports} key={selected + '-reports'}>
+              <summary className="cursor-pointer font-bold">
+                {et ? 'Tiimiaruanded ja otsused' : 'Team reports and decisions'}
+              </summary>
+              <p className="my-3 text-sm text-slate-600">
+                {et
+                  ? 'Nendes aruannetes on oma mõõdikud ja otsuste järelkontroll. Töökoormuse valik „Arvesta mind“ neid ei muuda.'
+                  : 'These separate reports have their own measures and decision follow-up. The workload setting “Include me” does not change them.'}
+              </p>
+              <TeamReport
+                key={selected}
+                team={team}
+                locale={locale}
+                onPreference={(id, checked) =>
+                  setTeams((list) =>
+                    list.map((v) => (v.teamId === id ? { ...v, weeklyEmailEnabled: checked } : v))
+                  )
+                }
+              />
+            </details>
           </>
+        ) : (
+          <TeamReport
+            key={selected}
+            team={team}
+            locale={locale}
+            onPreference={(id, checked) =>
+              setTeams((list) =>
+                list.map((v) => (v.teamId === id ? { ...v, weeklyEmailEnabled: checked } : v))
+              )
+            }
+            teamChanged={teamSelect}
+          />
         )}
         <section id="reports" className={panel}>
           <h2 className="text-lg font-bold">

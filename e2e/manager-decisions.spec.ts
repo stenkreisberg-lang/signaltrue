@@ -70,8 +70,21 @@ for (const executive of [false, true]) {
     }, user);
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
+      const dates = ['2026-11-02T00:00:00Z', '2026-11-09T00:00:00Z', '2026-11-16T00:00:00Z', '2026-11-23T00:00:00Z', '2026-11-30T00:00:00Z'];
+      const groups = executive
+        ? { company: { meetingHours: 9 }, managers: { meetingHours: 12 } }
+        : { team: { meetingHours: 4 }, teamIncludingMe: { meetingHours: 6 }, personal: { meetingHours: 8 } };
       const window = {
-        periodStart: '2026-11-23T00:00:00Z', periodEnd: '2026-11-30T00:00:00Z', timezone: 'UTC',
+        periodStart: dates[3], periodEnd: dates[4], timezone: 'UTC',
+        weeks: dates.slice(0, -1).map((start, i) => ({
+          start, end: dates[i + 1],
+          groups: Object.fromEntries(Object.entries(groups).map(([key, value]) => [
+            key, { meetingHours: value!.meetingHours - (i === 3 ? 0 : 2), messages: null },
+          ])),
+          comparisons: Object.fromEntries(Object.keys(groups).map((key) => [
+            key, { meetingHours: key === 'managers' ? 'review' : i > 0 ? 'comparable' : 'no_baseline', messages: 'unavailable' },
+          ])),
+        })),
       };
       if (path === '/api/auth/me') return route.fulfill({ json: user });
       if (path.endsWith('/me/teams')) {
@@ -81,30 +94,50 @@ for (const executive of [false, true]) {
       if (path.endsWith('/me/deliveries')) return route.fulfill({ json: { deliveries: [] } });
       if (path.endsWith('/trends')) return route.fulfill({ json: { eligible: false } });
       if (executive && path.endsWith('/me/leadership-workload')) {
-        return route.fulfill({ json: { ...window, company: { meetingHours: 9 }, managers: { meetingHours: 12 } } });
+        return route.fulfill({ json: { ...window, ...groups } });
       }
       if (!executive && path.endsWith('/teams/alpha/workload')) {
         return route.fulfill({
-          json: { ...window, team: { meetingHours: 4 }, teamIncludingMe: { meetingHours: 6 }, personal: { meetingHours: 8 } },
+          json: { ...window, ...groups },
         });
       }
       return route.fulfill({ status: 404, json: {} });
     });
     await page.goto('/app/manager');
     if (executive) {
-      await expect(page.getByRole('heading', { name: 'Whole organisation' })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Managers as one team' })).toBeVisible();
-      await expect(page.getByText('12', { exact: true })).toBeVisible();
+      const company = page.getByRole('heading', { name: 'Whole organisation' }).locator('..');
+      const managers = page.getByRole('heading', { name: 'Managers as one team' }).locator('..');
+      await expect(company).toBeVisible();
+      await expect(managers).toBeVisible();
+      await expect(managers.locator('dd').first()).toHaveText('12 h');
+      await expect(managers.getByRole('row')).toHaveCount(5);
+      await expect(page.getByText('Check the calendar data before changing meetings')).toBeVisible();
       await expect(page.getByText('My results (visible only to me)')).toHaveCount(0);
+      if (page.viewportSize()!.width > 1024) {
+        const [leftCard, rightCard] = await Promise.all([company.boundingBox(), managers.boundingBox()]);
+        expect(leftCard!.y).toBeCloseTo(rightCard!.y);
+        expect(rightCard!.x).toBeGreaterThan(leftCard!.x);
+      }
     } else {
+      const personal = page.getByRole('heading', { name: 'My results (visible only to me)' }).locator('..');
       await expect(page.getByRole('heading', { name: 'My team excluding me' })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'My results (visible only to me)' })).toBeVisible();
-      const toggle = page.getByRole('checkbox', { name: 'Include me in the team results' });
+      await expect(personal).toBeVisible();
+      await expect(personal.locator('dd').first()).toHaveText('8 h');
+      const toggle = page.getByRole('checkbox', { name: 'Include me in the team workload cards' });
       await expect(toggle).not.toBeChecked();
+      await expect(toggle).toHaveAccessibleDescription(/does not change your private figures/);
       await toggle.check();
-      await expect(page.getByRole('heading', { name: 'My team including me' })).toBeVisible();
-      await expect(page.getByText('6', { exact: true })).toBeVisible();
+      const team = page.getByRole('heading', { name: 'My team including me' }).locator('..');
+      await expect(team).toBeVisible();
+      await expect(team.locator('dd').first()).toHaveText('6 h');
+      await expect(team.getByRole('row').last()).toContainText('6 h');
+      await expect(personal.locator('dd').first()).toHaveText('8 h');
+      await expect(page.getByText('More time was set aside for meetings')).toBeVisible();
+      await page.getByRole('button', { name: 'Open team reports and decisions' }).click();
+      await expect(page.locator('details[open]')).toContainText('The workload setting “Include me” does not change them.');
       await expect(page.getByRole('heading', { name: 'Managers as one team' })).toHaveCount(0);
     }
+    const sizes = await page.evaluate(() => [document.documentElement.clientWidth, document.documentElement.scrollWidth]);
+    expect(sizes[1]).toBeLessThanOrEqual(sizes[0]);
   });
 }

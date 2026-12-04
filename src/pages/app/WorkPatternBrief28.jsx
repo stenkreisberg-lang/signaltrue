@@ -6,25 +6,25 @@ import {
   Info,
   Mail,
   MessageSquare,
-  Network,
   Timer,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../utils/api';
+import AppShell from '../../components/app/AppShell';
 import './WorkPatternBrief28.css';
 
 const names = {
   meeting_hours: [
-    'Koosolekutunnid kalendrikasutaja kohta',
-    'Meeting hours per calendar contributor',
+    'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
+    'Scheduled meeting time per calendar contributor',
     'Kalendris kirjas olnud koosolekutunnid, jagatud mõõdetud kalendrikasutajate arvuga. Ei mõõda tegelikku osalemist.',
     'Recorded calendar meeting hours divided by the number of contributors. Does not measure attendance.',
   ],
   focus_time: [
-    'Vaba kalendriaeg kasutaja kohta',
-    'Available calendar time per contributor',
-    'Tööaja jooksul nähtud pikemad vahed koosolekute vahel. Ei mõõda keskendumist ega tegelikke töötunde.',
-    'Observed longer gaps between calendar events during working hours. Does not measure focus or hours worked.',
+    'Pikemad koosolekuteta ajad kalendris',
+    'Long calendar gaps between meetings',
+    'Keskmine ajakulu vähemalt 90-minutilistes vahedes koosolekute vahel tööajal. See ei mõõda keskendumist ega tegelikke töötunde.',
+    'Average time in observed gaps of at least 90 minutes between meetings during working hours. This does not measure focus or hours worked.',
   ],
   after_hours: [
     'Tööväliste sõnumite osakaal',
@@ -109,7 +109,15 @@ function Chart({ metric, date, format, title, labels }) {
   );
 }
 
-export function WorkPatternBrief28({ report, history }) {
+function displayUser() {
+  try {
+    return JSON.parse(localStorage.getItem('user'));
+  } catch {
+    return null;
+  }
+}
+
+export function WorkPatternBrief28({ report, history, overview = false }) {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
   const et = report.locale === 'et';
@@ -154,36 +162,42 @@ export function WorkPatternBrief28({ report, history }) {
   ];
   const metrics = selected.metrics.filter((item) => !filter || item.key === filter);
   const review = selected.calendarReview;
+  const decision = selected.decision || {
+    kind: review ? 'calendar_check' : 'verify_coverage',
+    headline: review
+      ? t(
+          'Kontrolli koosolekuaega enne järeldust',
+          'Check the calendar before drawing a conclusion'
+        )
+      : t('Vaata viimase nädala näitajaid', 'Review the latest week’s measures'),
+    evidence: review
+      ? t('Pikim kalendrikirje: ', 'Longest calendar entry: ') +
+        Math.floor(review.longestMinutes / 60) +
+        ' h ' +
+        Math.round(review.longestMinutes % 60) +
+        ' min.'
+      : t('Võrdle viimast nädalat eelmisega.', 'Compare the latest week with the previous week.'),
+    meaning: t(
+      'Kalender näitab planeeritud aega, mitte tegelikku osalemist.',
+      'Calendar data shows scheduled time, not actual attendance.'
+    ),
+    action:
+      selected.nextAction ||
+      t('Kontrolli enne otsust andmeallikaid.', 'Check the data sources before deciding.'),
+  };
+  const pageLink = '/app/latest-brief?report=' + report.id + '&group=' + selected.key;
+  const needsCheck = decision.kind === 'calendar_check' || decision.kind === 'verify_coverage';
+  const reviewLink =
+    decision.kind === 'calendar_check' ? '#data-check' : '/app/signal-coverage#source-status';
+  const actionLink = '/app/actions#start';
   return (
-    <div className="wp28">
-      <aside className="wp28-side">
-        <Link to="/app/overview" className="wp28-brand">
-          <Activity size={20} /> SignalTrue
-        </Link>
-        <p>{report.orgName}</p>
-        <nav aria-label={t('Analüüs', 'Analytics')}>
-          {tabs.map(([key, Icon, label]) => (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              <Icon size={16} aria-hidden />
-              {label}
-            </button>
-          ))}
-          <Link to="/app/work-network">
-            <Network size={16} aria-hidden />
-            {t('Tiimide koostöö', 'Team collaboration')}
-          </Link>
-          <Link to="/app/latest-brief?view=legacy#action-reviews">
-            <CalendarDays size={16} aria-hidden />
-            {t('Tegevuste järelkontroll', 'Action follow-up')}
-          </Link>
-        </nav>
-      </aside>
-      <main className="wp28-main">
+    <AppShell
+      user={displayUser()}
+      width="wide"
+      locale={report.locale}
+      section={overview ? t('Ülevaade', 'Overview') : t('Aruanded', 'Reports')}
+    >
+      <div className="wp28-main">
         <div className="wp28-controls">
           <label>
             {t('Rühm', 'Group')}
@@ -212,34 +226,87 @@ export function WorkPatternBrief28({ report, history }) {
               <ChevronDown size={16} aria-hidden />
             </div>
           </label>
-          <div className="wp28-reference">
-            <span>{t('Võrdlusjoon graafikul', 'Chart reference')}</span>
-            <strong>
-              {t('Oma kuni 6 nädala keskmine', 'Own comparable history, up to 6 weeks')}
-            </strong>
-          </div>
         </div>
         <header className="wp28-title">
-          <h1>{t('Kuidas töökorraldus muutus?', 'How did work patterns change?')}</h1>
+          <h1>
+            {overview
+              ? t('Ülevaade', 'Overview')
+              : t('Kuidas töökorraldus muutus?', 'How did work patterns change?')}
+          </h1>
           <p>
             {date(report.periodStart)} – {until(report.periodEnd, true)} ·{' '}
             {t('Viimane nädal', 'Latest week')}: {date(report.latestWeekStart)} –{' '}
             {until(report.periodEnd)}
           </p>
         </header>
+        <section
+          className={'wp28-decision' + (needsCheck ? ' wp28-decision-check' : '')}
+          aria-labelledby="wp28-decision-heading"
+        >
+          <h2 id="wp28-decision-heading">{decision.headline}</h2>
+          <dl>
+            <div>
+              <dt>{t('Mis muutus?', 'What changed?')}</dt>
+              <dd>{decision.evidence}</dd>
+            </div>
+            <div>
+              <dt>{t('Mida see tähendab?', 'What does it mean?')}</dt>
+              <dd>{decision.meaning}</dd>
+            </div>
+            <div>
+              <dt>{t('Järgmine samm', 'Next step')}</dt>
+              <dd>{decision.action}</dd>
+            </div>
+          </dl>
+          <div className="wp28-decision-links">
+            {needsCheck ? (
+              decision.kind === 'calendar_check' ? (
+                <a href={reviewLink}>{t('Vaata, mida kontrollida', 'See what to check')}</a>
+              ) : (
+                <Link to={reviewLink}>{t('Kontrolli andmeallikaid', 'Check data sources')}</Link>
+              )
+            ) : decision.kind !== 'stable' && decision.kind !== 'watch' ? (
+              <Link to={actionLink}>{t('Pane järgmine samm kirja', 'Record the next step')}</Link>
+            ) : (
+              <Link to="/app/actions#reviews">
+                {t('Vaata pooleliolevaid tegevusi', 'See actions in progress')}
+              </Link>
+            )}
+            {overview && (
+              <Link to={pageLink}>
+                {t('Ava sama nelja nädala aruanne', 'Open this exact four-week report')}
+              </Link>
+            )}
+          </div>
+        </section>
         {review && (
-          <section className="wp28-notice" id="data-check">
-            <strong>{labels.flag}</strong>
+          <details className="wp28-notice" id="data-check" open>
+            <summary>{labels.flag}</summary>
             <p>
-              {t('Pikim arvesse läinud kalendrikirje', 'Longest recorded calendar entry')}:{' '}
-              {Math.floor(review.longestMinutes / 60)} h {Math.round(review.longestMinutes % 60)}{' '}
-              min.{' '}
               {t(
-                'Enne järeldust kontrolli, mis kirje see oli.',
-                'Check what this entry represents before drawing a conclusion.'
+                'Outlookis vaata ebatavaliselt pikki kirjeid: kas tegu oli koosoleku, mitmepäevase sündmuse või kalendribroneeringuga?',
+                'In Outlook, check unusually long entries: was it a meeting, a multiday event, or a calendar reservation?'
               )}
             </p>
-          </section>
+            <Link to="/app/signal-coverage#source-status">
+              {t('Vaata andmeallikate seisu', 'Check source status')}
+            </Link>
+          </details>
+        )}
+        {!overview && (
+          <nav className="wp28-filters" aria-label={t('Mõõdikute valik', 'Choose metrics')}>
+            {tabs.map(([key, Icon, label]) => (
+              <button
+                type="button"
+                key={key}
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                <Icon size={16} aria-hidden />
+                {label}
+              </button>
+            ))}
+          </nav>
         )}
         <section
           className="wp28-evidence"
@@ -257,22 +324,28 @@ export function WorkPatternBrief28({ report, history }) {
               <article className="wp28-row" key={metric.key}>
                 <div>
                   <h2>{label}</h2>
-                  <p>
-                    {metric.sources.join(' / ')}{' '}
-                    {metric.contributors != null &&
-                      ' · ' +
-                        t('Katvus', 'Coverage') +
-                        ': ' +
-                        metric.contributors +
-                        '/' +
-                        metric.population}
-                  </p>
                   <details>
                     <summary>
                       <Info size={14} aria-hidden />
                       {t('Mida see tähendab?', 'What does this mean?')}
                     </summary>
                     <p>{t(helpEt, helpEn)}</p>
+                    {metric.contributors != null && (
+                      <p>
+                        {t('Andmed olemas', 'Data available')}: {metric.contributors}/
+                        {metric.population}
+                        {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
+                      </p>
+                    )}
+                    {metric.meetingBreakdown && (
+                      <p>
+                        {t('Viimase nädala kalendriajast', 'Scheduled time last week')}:{' '}
+                        {fmt(metric.meetingBreakdown.recurring, 'h')}{' '}
+                        {t('korduvad koosolekud', 'recurring meetings')} ·{' '}
+                        {fmt(metric.meetingBreakdown.other, 'h')}{' '}
+                        {t('muud kirjed', 'other entries')}
+                      </p>
+                    )}
                   </details>
                 </div>
                 <div className={'wp28-value' + (metric.status === 'review' ? ' wp28-review' : '')}>
@@ -294,30 +367,6 @@ export function WorkPatternBrief28({ report, history }) {
             );
           })}
         </section>
-        <section className="wp28-next">
-          <div>
-            <h2>{t('Järgmine samm', 'Next step')}</h2>
-            <p>
-              {selected.nextAction ||
-                (review
-                  ? t(
-                      'Personalijuht kontrollib pikki kalendrikirjeid enne töökorralduse muutmist.',
-                      'HR should check long calendar entries before changing how teams work.'
-                    )
-                  : t(
-                      'Valige üks võrreldav muutus ning leppige kokku tegevus ja kontrollkuupäev.',
-                      'Pick one comparable change and agree an action and review date.'
-                    ))}
-            </p>
-          </div>
-          {review ? (
-            <a href="#data-check">{t('Ava kontroll', 'Review the evidence')}</a>
-          ) : (
-            <Link to="/app/latest-brief?view=legacy#action-reviews">
-              {t('Ava järelkontroll', 'Open action follow-up')}
-            </Link>
-          )}
-        </section>
         <div className="wp28-footer">
           <Link to="/app/latest-brief?view=legacy">
             {t('Vaata senist aruannet', 'View the previous report layout')}
@@ -327,12 +376,12 @@ export function WorkPatternBrief28({ report, history }) {
             {t('E-kirja eelvaade', 'Email preview')}
           </Link>
         </div>
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }
 
-export default function WeeklyBriefEntry({ Legacy }) {
+export default function WeeklyBriefEntry({ Legacy, overview = false }) {
   const [params] = useSearchParams();
   const reportId = params.get('report') || '';
   const archived = params.get('view') === 'legacy' && !reportId;
@@ -356,20 +405,51 @@ export default function WeeklyBriefEntry({ Legacy }) {
         if (active)
           setResult({
             request,
-            fallback: !reportId && [403, 404].includes(error.response?.status),
+            fallback:
+              (!reportId &&
+                error.response?.status === 404 &&
+                (error.response.data?.code === 'ROLLING_BRIEF_DISABLED' ||
+                  error.response.data?.message === 'Four-week dashboard is not enabled')) ||
+              (overview &&
+                error.response?.status === 403 &&
+                error.response.data?.message === 'Insufficient current role'),
+            support:
+              error.response?.data?.code === 'SUPPORT_PREVIEW_ONLY' ||
+              (error.response?.status === 403 &&
+                error.response?.data?.message === 'Not authorized'),
             error: true,
           });
       });
     return () => {
       active = false;
     };
-  }, [request, reportId, email]);
+  }, [request, reportId, email, overview]);
   if (archived || (result?.request === request && result.fallback)) return <Legacy />;
   if (result?.request !== request)
     return (
       <p className="p-6" role="status">
         Laadin aruannet… / Loading report…
       </p>
+    );
+  if (result?.support)
+    return (
+      <AppShell user={displayUser()} width="wide" section="Tehnilise toe vaade" locale="et">
+        <section className="app-panel" role="status">
+          <h1 className="text-xl font-semibold">Tehnilise toe vaade</h1>
+          <p>
+            Uut privaatset aruannet näeb ainult volitatud Tehnopoli töökontoga, mitte tehnilise toe
+            vaates.
+          </p>
+          {!reportId && (
+            <Link
+              className="mt-4 inline-block underline"
+              to={overview ? '/app/overview?view=legacy' : '/app/latest-brief?view=legacy'}
+            >
+              Ava varasem ülevaade
+            </Link>
+          )}
+        </section>
+      </AppShell>
     );
   if (result?.error)
     return (
@@ -386,5 +466,5 @@ export default function WeeklyBriefEntry({ Legacy }) {
         sandbox=""
       />
     );
-  return <WorkPatternBrief28 {...result.data} />;
+  return <WorkPatternBrief28 {...result.data} overview={overview} />;
 }

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { describeWorkPatternDecision } from './workPatternDecision.js';
 import mongoose from 'mongoose';
 import Organization from '../models/organizationModel.js';
 import WorkEvent from '../models/workEvent.js';
@@ -132,6 +133,17 @@ export function buildRollingWorkPatternSeries({
       flagged,
     });
     const calendarFlag = calendarObserved && longEntries.size > 0;
+    // Both sides must independently have enough contributors. Don't let a
+    // total and a published single-sided breakdown expose a small component.
+    const recurringActors = contributorIds(
+      meetings.filter((e) => e.metadata?.isRecurring === true)
+    );
+    const otherActors = contributorIds(meetings.filter((e) => e.metadata?.isRecurring !== true));
+    const showBreakdown =
+      calendar &&
+      !calendarFlag &&
+      recurringActors.length >= minimum &&
+      otherActors.length >= minimum;
     return {
       start,
       end,
@@ -157,6 +169,15 @@ export function buildRollingWorkPatternSeries({
         messagingPeople,
         messages
       ),
+      meetingBreakdown: showBreakdown
+        ? {
+            recurring: round(calendar.recurringMeetingHours / calendarPeople.length),
+            other: round(
+              (calendar.meetingParticipantHours7d - calendar.recurringMeetingHours) /
+                calendarPeople.length
+            ),
+          }
+        : null,
       longestMinutes: calendarFlag ? Math.max(...longEntries.values()) : null,
       longEntries: calendarFlag ? longEntries.size : 0,
     };
@@ -186,6 +207,9 @@ export function buildRollingWorkPatternSeries({
           : null,
       contributors: current.value == null ? null : current.actors.length,
       population,
+      ...(name === 'meeting_hours' && last.meetingBreakdown
+        ? { meetingBreakdown: last.meetingBreakdown }
+        : {}),
       sources: current.value == null ? [] : current.sources,
       status: current.flagged
         ? 'review'
@@ -266,6 +290,7 @@ async function generatePayload(org, reference) {
         'metadata.isAllDay',
         'metadata.isFreeCalendarEvent',
         'metadata.isFocusBlock',
+        'metadata.isRecurring',
         'metadata.attendeeResponseStatus',
       ].join(' ')
     )
@@ -297,9 +322,10 @@ async function generatePayload(org, reference) {
     );
     leadership.metrics = leadership.metrics.map((metric, i) => {
       const guard = remainder.metrics[i];
+      const { meetingBreakdown: _hiddenBreakdown, ...visibleMetric } = metric;
       if (guard.current == null || guard.points.some((point) => point.value == null)) {
         return {
-          ...metric,
+          ...visibleMetric,
           current: null,
           previous: null,
           baseline: null,
@@ -314,7 +340,7 @@ async function generatePayload(org, reference) {
           })),
         };
       }
-      return metric;
+      return visibleMetric;
     });
     if (leadership.metrics.some((metric) => metric.current != null)) {
       if (leadership.metrics[0].current == null) leadership.calendarReview = null;
@@ -343,7 +369,18 @@ async function generatePayload(org, reference) {
   };
 }
 
-const serialize = (record) => (record ? { ...record.payload, id: id(record._id) } : null);
+const serialize = (record) => {
+  if (!record) return null;
+  const { groups, locale } = record.payload;
+  return {
+    ...record.payload,
+    id: id(record._id),
+    groups: groups.map((group) => ({
+      ...group,
+      decision: describeWorkPatternDecision(group, locale),
+    })),
+  };
+};
 
 export async function getSavedRollingBrief(org, reportId = null) {
   const filter = { orgId: org._id, ...(reportId ? { _id: reportId } : {}) };

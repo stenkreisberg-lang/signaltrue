@@ -1,72 +1,8 @@
-.wp28 {
-  --wp-paper: #fff;
-  --wp-bg: #f5f8fa;
+.wp28-main {
   --wp-line: #dce7eb;
   --wp-ink: #182b38;
   --wp-soft: #516773;
   --wp-teal: #0a6d65;
-  --wp-side: #074257;
-  display: grid;
-  grid-template-columns: minmax(188px, 16vw) minmax(0, 1fr);
-  min-height: 100vh;
-  background: var(--wp-bg);
-  color: var(--wp-ink);
-}
-
-.wp28-side {
-  min-width: 0;
-  background: var(--wp-side);
-  color: white;
-  padding: 1.5rem 1rem;
-}
-
-.wp28-brand,
-.wp28-side nav a,
-.wp28-side nav button,
-.wp28-footer a {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  text-decoration: none;
-}
-
-.wp28-brand {
-  padding: 0 0.45rem;
-  font-size: 1.15rem;
-  font-weight: 750;
-}
-
-.wp28-side p {
-  margin: 0.5rem 0.45rem 1.5rem;
-  color: #b6d2dc;
-  font-size: 0.75rem;
-}
-
-.wp28-side nav {
-  display: grid;
-  gap: 0.3rem;
-}
-
-.wp28-side nav a,
-.wp28-side nav button {
-  min-width: 0;
-  width: 100%;
-  border: none;
-  border-radius: 0.45rem;
-  background: transparent;
-  color: #d8eaf0;
-  padding: 0.65rem 0.45rem;
-  font-size: 0.85rem;
-  text-align: left;
-}
-
-.wp28-side nav [aria-pressed='true'],
-.wp28-side nav :is(a, button):hover {
-  background: #286178;
-  color: white;
-}
-
-.wp28-main {
   width: min(100%, 112rem);
   min-width: 0;
   padding: 1.1rem clamp(1rem, 3vw, 3rem) 2rem;
@@ -74,7 +10,7 @@
 
 .wp28-controls {
   display: grid;
-  grid-template-columns: 1fr 1.22fr 1.3fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.65rem;
 }
 
@@ -112,13 +48,6 @@
   pointer-events: none;
 }
 
-.wp28-reference strong {
-  display: block;
-  color: var(--wp-ink);
-  font-size: 0.88rem;
-  margin-top: 0.15rem;
-}
-
 .wp28-title {
   margin: 1.45rem 0 1.05rem;
 }
@@ -131,16 +60,14 @@
 }
 
 .wp28-title p,
-.wp28-row p,
-.wp28-next p {
+.wp28-row p {
   margin: 0.32rem 0 0;
   color: var(--wp-soft);
   font-size: 0.82rem;
 }
 
 .wp28-notice,
-.wp28-evidence,
-.wp28-next {
+.wp28-evidence {
   margin-bottom: 0.85rem;
   border: 1px solid var(--wp-line);
   border-radius: 0.55rem;
@@ -178,8 +105,7 @@
   font-weight: 700;
 }
 
-.wp28-row h2,
-.wp28-next h2 {
+.wp28-row h2 {
   margin: 0;
   font-size: 0.94rem;
   font-weight: 750;
@@ -219,24 +145,6 @@
   min-width: 0;
 }
 
-.wp28-next {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  padding: 0.9rem;
-}
-
-.wp28-next a {
-  border-radius: 0.35rem;
-  background: #e7f5f3;
-  color: #075850;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.83rem;
-  font-weight: 700;
-}
-
 .wp28-footer {
   display: flex;
   flex-wrap: wrap;
@@ -246,6 +154,9 @@
 }
 
 .wp28-footer a {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   text-decoration: underline;
 }
 
@@ -255,31 +166,9 @@
   border: 0;
 }
 
-@media (max-width: 850px) {
-  .wp28 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .wp28-side {
-    padding: 0.85rem 1rem;
-  }
-  .wp28-side p {
-    margin-bottom: 0.6rem;
-  }
-  .wp28-side nav {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .wp28-side nav :is(a, button) {
-    width: auto;
-  }
-}
-
 @media (max-width: 580px) {
   .wp28-controls {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .wp28-reference {
-    grid-column: 1 / -1;
   }
   .wp28-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr);
@@ -291,4 +180,82 @@
   .wp28-chart {
     grid-column: 1 / -1;
   }
+}
+
+.wp28-decision {
+  margin-bottom: 1rem;
+  padding: clamp(0.9rem, 3vw, 1.5rem);
+  border: 1px solid #b5d8ce;
+  border-radius: 0.6rem;
+  background: #ecf7f3;
+}
+.wp28-decision-check {
+  background: #fff4db;
+  border-color: #efdbac;
+}
+.wp28-decision h2 {
+  margin: 0 0 0.8rem;
+  font-size: clamp(1.25rem, 2.4vw, 1.95rem);
+  line-height: 1.2;
+}
+.wp28-decision dl {
+  display: grid;
+  gap: 0.8rem 1.4rem;
+  margin: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wp28-decision dt {
+  font-weight: 720;
+  font-size: 0.98rem;
+}
+.wp28-decision dd {
+  margin: 0.25rem 0 0;
+  line-height: 1.5;
+  font-size: 0.96rem;
+}
+.wp28-decision-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.35rem;
+  margin-top: 1rem;
+}
+.wp28-decision-links a,
+.wp28-notice a {
+  color: #075850;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.wp28-notice summary {
+  font-weight: 720;
+}
+@media (max-width: 760px) {
+  .wp28-decision dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+.app-main .wp28-main {
+  padding: 0 0 1.5rem;
+}
+.wp28-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+}
+.wp28-filters button {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid #dce7eb;
+  border-radius: 0.4rem;
+  background: white;
+  color: #182b38;
+}
+.wp28-filters button[aria-pressed='true'] {
+  background: #e7f5f3;
+  color: #075850;
+  font-weight: 700;
+  border-color: #85b8a9;
 }

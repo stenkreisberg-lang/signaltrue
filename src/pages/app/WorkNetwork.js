@@ -10,9 +10,9 @@ function pct(value) {
   return `${Math.round((Number(value) || 0) * 100)}%`;
 }
 
-function trend(value) {
-  if (value == null) return 'No comparable base';
-  return `${value > 0 ? '+' : ''}${value}% vs prior period`;
+function trend(value, et) {
+  if (value == null) return et ? 'Varasem võrdlus puudub' : 'No comparable earlier data';
+  return `${value > 0 ? '+' : ''}${value}% ${et ? 'võrreldes eelmise perioodiga' : 'vs prior period'}`;
 }
 
 function number(value) {
@@ -70,7 +70,127 @@ function LeadershipQuestions({ questions = [] }) {
   );
 }
 
-function CollaborationMatrix({ edges = [] }) {
+function RankedLinks({ edges, days, et }) {
+  const t = (en, est) => (et ? est : en);
+  const format = (n) =>
+    new Intl.NumberFormat(et ? 'et-EE' : 'en', {
+      maximumFractionDigits: 1,
+    }).format(n);
+  const groups = [
+    {
+      key: 'meetingEvidence',
+      title: t('Scheduled meetings', 'Kalendrisse märgitud koosolekud'),
+      suffix: ' h',
+      empty: t(
+        'There is not enough reportable calendar data for any team pair.',
+        'Ühegi tiimipaari kohta pole piisavalt avaldatavaid kalendriandmeid.'
+      ),
+      description: t(
+        'Shared meeting duration recorded in calendars. This is not attendance or time spent by every participant.',
+        'Ühiste koosolekute kestus kalendri järgi. See ei näita, kes osales või mitu töötundi koosolek kokku võttis.'
+      ),
+    },
+    {
+      key: 'messageEvidence',
+      title: t('Cross-team messages', 'Tiimidevahelised sõnumid'),
+      suffix: '',
+      empty: t(
+        'There is not enough reportable message data linking two teams. This does not mean they sent no messages.',
+        'Tiimide sidumiseks pole piisavalt avaldatavaid sõnumiandmeid. See ei tähenda, et sõnumeid ei saadetud.'
+      ),
+      description: t(
+        'Recorded chat activity between teams or in shared conversations. No message content is used.',
+        'Mõõdetud sõnumid tiimide vahel või ühistes vestlustes. Sõnumite sisu ei kasutata.'
+      ),
+    },
+  ];
+
+  return (
+    <section className="app-panel" aria-labelledby="team-links-heading">
+      <h2 id="team-links-heading" className="text-xl font-bold text-slate-950">
+        {t('Which teams work together most?', 'Millised tiimid teevad kõige rohkem koostööd?')}
+      </h2>
+      <p className="mt-2 text-sm leading-6 text-slate-700">
+        {t(
+          'Read meetings and messages separately. A strong link is a place to ask how work gets done, not a score for either team.',
+          'Vaata koosolekuid ja sõnumeid eraldi. Tugev seos annab põhjust küsida, kuidas töö käib, ega ole hinnang kummalegi tiimile.'
+        )}
+      </p>
+      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+        {groups.map(({ key, title, suffix, empty, description }) => {
+          const links = edges
+            .filter((edge) => Number.isFinite(edge[key]?.value) && edge[key].value > 0)
+            .sort((a, b) => b[key].value - a[key].value || a.id.localeCompare(b.id));
+          return (
+            <article key={key} className="rounded-container border border-slate-200 p-4">
+              <h3 className="text-base font-bold text-slate-900">{title}</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-700">{description}</p>
+              {links.length ? (
+                <>
+                  <ol className="mt-3 divide-y divide-slate-200">
+                    {links.slice(0, 5).map((edge) => {
+                      const { value, difference, sourceLabels } = edge[key];
+                      return (
+                        <li key={edge.id} className="grid gap-1 py-3 sm:grid-cols-[1fr_auto]">
+                          <div>
+                            <p className="break-words text-sm font-semibold text-slate-900">
+                              {edge.teamAName} ↔ {edge.teamBName}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-600">
+                              {sourceLabels?.join(', ')}
+                            </p>
+                          </div>
+                          <div className="sm:text-right">
+                            <p className="text-base font-bold tabular-nums text-slate-900">
+                              {format(value)}
+                              {suffix}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-600">
+                              {Number.isFinite(difference)
+                                ? `${difference > 0 ? '+' : ''}${format(difference)}${suffix} ${t(
+                                    'vs previous period',
+                                    'võrreldes eelmise perioodiga'
+                                  )}`
+                                : t(
+                                    'No comparable earlier data',
+                                    'Võrreldavad varasemad andmed puuduvad'
+                                  )}
+                            </p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {links.length > 5 && (
+                    <p className="mt-2 text-xs text-slate-600">
+                      {t(
+                        'Top five reportable links shown.',
+                        'Näidatud on viis suurima näitajaga tiimipaari.'
+                      )}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="mt-4 rounded-control bg-slate-50 p-3 text-sm text-slate-700">
+                  {empty}
+                </p>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      <p className="mt-4 text-xs leading-5 text-slate-600">
+        {t(
+          `Compared with the preceding ${days} days only where both periods used the same sources and people. Unshown pairs may have missing data or may be protected for privacy.`,
+          `Võrdlus on eelneva ${days} päevaga, kui mõlemal perioodil olid samad allikad ja inimesed. Kuvamata tiimipaaril võib olla liiga vähe andmeid või andmeid ei näidata privaatsuse kaitseks.`
+        )}
+      </p>
+    </section>
+  );
+}
+
+function CollaborationMatrix({ edges = [], et }) {
+  const t = (en, est) => (et ? est : en);
   if (!edges.length) return null;
   const names = [
     ...new Set(edges.flatMap((edge) => [edge.teamAName, edge.teamBName]).filter(Boolean)),
@@ -80,16 +200,20 @@ function CollaborationMatrix({ edges = [] }) {
   const maxHours = Math.max(1, ...edges.map((edge) => Number(edge.meetingHours) || 0));
   return (
     <section className="app-panel">
-      <h2 className="text-lead font-bold text-slate-900">Cross-team meeting matrix</h2>
+      <h3 className="text-lead font-bold text-slate-900">
+        {t('Cross-team meeting matrix', 'Tiimidevaheliste koosolekute tabel')}
+      </h3>
       <p className="mt-2 text-caption text-slate-600">
-        Reportable team-pair meeting hours during this period. Blank cells mean no eligible pair was
-        returned, not proof that teams do not work together.
+        {t(
+          'Reportable scheduled meeting hours. A blank cell does not mean there was no collaboration.',
+          'Kalendris kirjas olnud koosolekutunnid, mida saab näidata. Tühi lahter ei tähenda, et koostööd polnud.'
+        )}
       </p>
       <div className="mt-4 overflow-x-auto">
         <table className="border-collapse text-caption">
           <thead>
             <tr>
-              <th className="p-2 text-left">Team</th>
+              <th className="p-2 text-left">{t('Team', 'Tiim')}</th>
               {displayed.map((name) => (
                 <th key={name} className="p-2 text-left">
                   {name}
@@ -134,7 +258,10 @@ function CollaborationMatrix({ edges = [] }) {
       </div>
       {names.length > displayed.length && (
         <p className="mt-2 text-caption text-slate-600">
-          Showing the first 12 eligible teams alphabetically.
+          {t(
+            'Showing the first 12 eligible teams alphabetically.',
+            'Kuvatud on 12 esimest tiimi tähestiku järjekorras.'
+          )}
         </p>
       )}
     </section>
@@ -189,27 +316,54 @@ function SourceCoveragePanel({ coverage }) {
   );
 }
 
-function TeamDemandTable({ teams = [] }) {
+function TeamDemandTable({ teams = [], et }) {
+  const t = (en, est) => (et ? est : en);
   if (!teams.length) return null;
   return (
     <section className="app-panel">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="app-eyebrow">Meeting demand</p>
-          <h2 className="text-lead font-bold text-slate-900">Who sends and absorbs meeting load</h2>
+          <p className="app-eyebrow">{t('Meeting invitations', 'Koosolekukutsed')}</p>
+          <h3 className="text-lead font-bold text-slate-900">
+            {t(
+              'Invitations to and from other teams',
+              'Koosolekukutsed teistele tiimidele ja teistelt tiimidelt'
+            )}
+          </h3>
         </div>
-        <span className="text-caption text-slate-500">Team-level, privacy-gated</span>
+        <span className="text-caption text-slate-500">
+          {t('Team-level only', 'Ainult tiimi tasemel')}
+        </span>
       </div>
+      <details className="mt-3 rounded-control bg-slate-50 p-3 text-sm text-slate-700">
+        <summary className="cursor-pointer font-semibold">
+          {t('How is the difference calculated?', 'Kuidas vahet arvutatakse?')}
+        </summary>
+        <p className="mt-2 leading-6">
+          {t(
+            'Time other teams invited this team to spend, minus time this team invited others to spend. A positive or negative number shows direction, not good or bad performance. For example, 10 hours received minus 6 hours sent equals +4 hours.',
+            'Teistelt tiimidelt saadud kutsete tunnid miinus teistele tiimidele saadetud kutsete tunnid. Näiteks 10 saadud tundi miinus 6 saadetud tundi on +4 tundi. Pluss või miinus näitab kutsete suunda, mitte seda, kas tiim töötab hästi või halvasti.'
+          )}
+        </p>
+        <p className="mt-2 leading-6">
+          {t(
+            'An hour-long meeting invitation to two people counts as two invite hours. This is scheduled time, not attendance.',
+            'Tunnine koosolekukutse kahele inimesele annab kaks kutsetundi. See on planeeritud aeg, mitte tegelik osalemine.'
+          )}
+        </p>
+      </details>
       <div className="mt-5 overflow-x-auto">
         <table className="min-w-full text-left text-caption">
           <thead className="border-b border-slate-200 text-caption uppercase tracking-wider text-slate-500">
             <tr>
-              <th className="px-3 py-3">Team</th>
-              <th className="px-3 py-3">Sends to others</th>
-              <th className="px-3 py-3">Receives from others</th>
-              <th className="px-3 py-3">Net load</th>
-              <th className="px-3 py-3">Invite friction</th>
-              <th className="px-3 py-3">Reach</th>
+              <th className="px-3 py-3">{t('Team', 'Tiim')}</th>
+              <th className="px-3 py-3">{t('Sends to others', 'Teistele saadetud')}</th>
+              <th className="px-3 py-3">{t('Receives from others', 'Teistelt saadud')}</th>
+              <th className="px-3 py-3">
+                {t('Received minus sent invite hours', 'Saadud ja saadetud kutsetundide vahe')}
+              </th>
+              <th className="px-3 py-3">{t('Declined invitations', 'Kutsest loobumine')}</th>
+              <th className="px-3 py-3">{t('Reach', 'Teised tiimid')}</th>
             </tr>
           </thead>
           <tbody>
@@ -218,13 +372,14 @@ function TeamDemandTable({ teams = [] }) {
                 <td className="px-3 py-4">
                   <p className="font-semibold text-slate-900">{team.name}</p>
                   <p className="mt-1 text-caption text-slate-500">
-                    {team.memberCount} mapped members
+                    {team.memberCount} {t('mapped members', 'tiimi arvatud inimest')}
                   </p>
                 </td>
                 <td className="px-3 py-4">
                   <p className="font-semibold text-slate-900">{hours(team.sentAttendeeHours)}</p>
                   <p className="mt-1 text-caption text-slate-500">
-                    {number(team.sentInviteCount)} invited slots · {trend(team.sentTrendPct)}
+                    {number(team.sentInviteCount)} {t('invited places', 'kutset')} ·{' '}
+                    {trend(team.sentTrendPct, et)}
                   </p>
                 </td>
                 <td className="px-3 py-4">
@@ -232,18 +387,12 @@ function TeamDemandTable({ teams = [] }) {
                     {hours(team.receivedAttendeeHours)}
                   </p>
                   <p className="mt-1 text-caption text-slate-500">
-                    {number(team.receivedInviteCount)} received slots ·{' '}
-                    {trend(team.receivedTrendPct)}
+                    {number(team.receivedInviteCount)} {t('received places', 'kutset')} ·{' '}
+                    {trend(team.receivedTrendPct, et)}
                   </p>
                 </td>
                 <td className="px-3 py-4">
-                  <span
-                    className={
-                      team.netReceivedAttendeeHours > 0
-                        ? 'font-semibold text-amber-700'
-                        : 'font-semibold text-teal-700'
-                    }
-                  >
+                  <span className="font-semibold tabular-nums text-slate-900">
                     {team.netReceivedAttendeeHours > 0 ? '+' : ''}
                     {hours(team.netReceivedAttendeeHours)}
                   </span>
@@ -251,16 +400,18 @@ function TeamDemandTable({ teams = [] }) {
                 <td className="px-3 py-4">
                   {team.declineRate == null ? (
                     <span className="text-slate-500">
-                      {team.responseCount > 0 ? 'Privacy suppressed' : 'No response base'}
+                      {team.responseCount > 0
+                        ? t('Not shown for privacy', 'Privaatsuse tõttu ei kuvata')
+                        : t('No response data', 'Vastuste kohta pole andmeid')}
                     </span>
                   ) : (
                     <>
                       <p className="font-semibold text-slate-900">
-                        {pct(team.declineRate)} declined
+                        {pct(team.declineRate)} {t('declined', 'loobus')}
                       </p>
                       <p className="mt-1 text-caption text-slate-500">
-                        {number(team.responseCount)} responses · {pct(team.responseCoverage)}{' '}
-                        coverage
+                        {number(team.responseCount)} {t('responses', 'vastust')} ·{' '}
+                        {pct(team.responseCoverage)} {t('coverage', 'katvus')}
                       </p>
                     </>
                   )}
@@ -296,11 +447,11 @@ function buildPositions(nodes) {
   );
 }
 
-function NetworkMap({ nodes, formalEdges, actualEdges, ready }) {
+function NetworkMap({ nodes, formalEdges, actualEdges, ready, et }) {
+  const t = (en, est) => (et ? est : en);
   const visibleNodes = useMemo(() => nodes.slice(0, 16), [nodes]);
   const positions = useMemo(() => buildPositions(visibleNodes), [visibleNodes]);
   const visibleIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
-  const maxActivity = Math.max(1, ...actualEdges.map((edge) => edge.interactionCount));
 
   if (!visibleNodes.length) {
     return <p className="app-muted">No privacy-eligible teams are available for the map.</p>;
@@ -312,7 +463,10 @@ function NetworkMap({ nodes, formalEdges, actualEdges, ready }) {
         viewBox="0 0 920 520"
         className="min-w-[760px] w-full"
         role="img"
-        aria-label="Formal reporting and observed coordination links between teams"
+        aria-label={t(
+          'Formal reporting and observed coordination links between teams',
+          'Tiimide ametlikud ja andmetes nähtavad seosed'
+        )}
       >
         <rect x="0" y="0" width="920" height="520" rx="24" fill="#f8fafc" />
         {formalEdges
@@ -339,7 +493,6 @@ function NetworkMap({ nodes, formalEdges, actualEdges, ready }) {
             .map((edge) => {
               const from = positions.get(edge.teamAId);
               const to = positions.get(edge.teamBId);
-              const width = 2 + (edge.interactionCount / maxActivity) * 8;
               return (
                 <line
                   key={edge.id}
@@ -348,13 +501,14 @@ function NetworkMap({ nodes, formalEdges, actualEdges, ready }) {
                   x2={to.x}
                   y2={to.y}
                   stroke={edge.formalConnection ? 'var(--color-brand)' : '#d97706'}
-                  strokeWidth={width}
+                  strokeWidth="4"
                   strokeLinecap="round"
                   opacity="0.72"
                 >
                   <title>
-                    {edge.teamAName} to {edge.teamBName}: {edge.meetingCount} shared meetings,{' '}
-                    {edge.messageCount + edge.otherInteractionCount} directed interactions
+                    {edge.teamAName} ↔ {edge.teamBName}.{' '}
+                    {edge.meetingEvidence && t('Calendar evidence. ', 'Kalendriandmed. ')}
+                    {edge.messageEvidence && t('Chat evidence.', 'Sõnumiandmed.')}
                   </title>
                 </line>
               );
@@ -371,38 +525,40 @@ function NetworkMap({ nodes, formalEdges, actualEdges, ready }) {
                 {shortName}
               </text>
               <text textAnchor="middle" y="12" fontSize="11" fill="#475569">
-                {ready ? `${pct(node.outsideTeamShare)} outside` : `${node.memberCount} mapped`}
+                {t('Team', 'Tiim')}
               </text>
-              <title>
-                {node.name}. {node.memberCount} mapped members.{' '}
-                {ready
-                  ? `${pct(node.outsideTeamShare)} of measured interaction is outside the team.`
-                  : ''}
-              </title>
+              <title>{node.name}</title>
             </g>
           );
         })}
       </svg>
       {nodes.length > visibleNodes.length && (
         <p className="mt-2 text-caption text-slate-500">
-          The map shows the 16 teams with the most measured cross-team activity. All eligible teams
-          remain included in the tables and calculations.
+          {t('The map shows up to 16 teams.', 'Kaardil kuvatakse kuni 16 tiimi.')}
         </p>
       )}
     </div>
   );
 }
 
-function ReadinessNotice({ readiness }) {
+function ReadinessNotice({ readiness, et }) {
+  const t = (en, est) => (et ? est : en);
   return (
     <div className="rounded-container border border-amber-200 bg-amber-50 p-5">
       <p className="text-caption font-bold uppercase tracking-wider text-amber-800">
-        Setup required
+        {t('Data check required', 'Andmed vajavad kontrolli')}
       </p>
-      <h2 className="mt-2 text-lead font-bold text-slate-900">Observed network is paused</h2>
+      <h2 className="mt-2 text-lead font-bold text-slate-900">
+        {t(
+          'Not enough data to show team links',
+          'Tiimide seoste kuvamiseks pole piisavalt andmeid'
+        )}
+      </h2>
       <p className="mt-2 text-caption text-slate-700">
-        The formal team structure remains visible, but SignalTrue will not infer working
-        relationships or bottlenecks until coverage is reliable.
+        {t(
+          'Check team assignments and which sources contributed data before drawing conclusions about collaboration.',
+          'Enne koostöö kohta järelduste tegemist kontrolli tiimide koosseisu ja seda, millistest allikatest andmed pärinevad.'
+        )}
       </p>
       <div className="mt-4 flex flex-wrap gap-3 text-caption">
         <span className="rounded-full bg-white px-3 py-1 font-semibold text-slate-700">
@@ -426,7 +582,7 @@ function ReadinessNotice({ readiness }) {
         to="/app/employees"
         className="mt-4 inline-flex rounded-control bg-amber-900 px-4 py-2 text-caption font-semibold text-white no-underline hover:bg-amber-800"
       >
-        Fix team mapping
+        {t('Check team assignments', 'Kontrolli tiimide koosseisu')}
       </Link>
     </div>
   );
@@ -439,6 +595,7 @@ export default function WorkNetwork() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [tracked, setTracked] = useState({});
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -461,263 +618,255 @@ export default function WorkNetwork() {
     return () => {
       active = false;
     };
-  }, [days]);
+  }, [days, attempt]);
 
+  const actionKey = (insight) => `${days}:${insight.id}`;
   const trackAction = async (insight) => {
-    setTracked((current) => ({ ...current, [insight.id]: 'saving' }));
+    const key = actionKey(insight);
+    setTracked((current) => ({ ...current, [key]: 'saving' }));
     try {
-      const response = await api.post('/work-network/actions', { insightId: insight.id, days });
-      setTracked((current) => ({
-        ...current,
-        [insight.id]: response.data.message || 'Action is being tracked.',
-      }));
+      await api.post('/work-network/actions', { insightId: insight.id, days });
+      setTracked((current) => ({ ...current, [key]: 'saved' }));
     } catch (requestError) {
+      // The server supplies the ID only when this action already exists.
       setTracked((current) => ({
         ...current,
-        [insight.id]: requestError.response?.data?.message || 'Could not track this action.',
+        [key]: requestError.response?.data?.interventionId ? 'saved' : 'error',
       }));
     }
   };
 
+  const et = user?.reportLanguage === 'et';
+  const t = (en, est) => (et ? est : en);
   const canView = LEADERSHIP_ROLES.includes(user?.role);
   const readiness = network?.readiness;
+  const measuredEdges = (network?.actualEdges || []).filter(
+    (edge) => edge.meetingEvidence?.value > 0 || edge.messageEvidence?.value > 0
+  );
+  const meetingEdges = measuredEdges
+    .filter(
+      (edge) => Number.isFinite(edge.meetingEvidence?.value) && edge.meetingEvidence.value > 0
+    )
+    .map((edge) => ({ ...edge, meetingHours: edge.meetingEvidence.value }));
+  const formatDate = (value) =>
+    new Intl.DateTimeFormat(et ? 'et-EE' : 'en', {
+      dateStyle: 'medium',
+      ...(et ? { timeZone: 'Europe/Tallinn' } : {}),
+    }).format(new Date(value));
 
   return (
-    <AppShell user={user} section="Work Network">
+    <AppShell
+      user={user}
+      section={t('Team collaboration', 'Tiimide koostöö')}
+      locale={et ? 'et' : 'en'}
+    >
       <PageHeader
-        eyebrow="Coordination intelligence"
-        title="How work moves between teams"
-        description="See which teams create meeting demand, absorb cross-team load, decline invitations, and carry information across departments."
+        title={t('Team collaboration', 'Tiimide koostöö')}
+        description={t(
+          'See where teams meet and exchange messages, and where you might improve how they coordinate.',
+          'Vaata, millised tiimid kohtuvad või vahetavad sõnumeid ja kus tasub koostöökorraldust arutada.'
+        )}
         action={
           <label className="flex items-center gap-2 text-caption font-semibold text-slate-700">
-            Period
+            {t('Period', 'Periood')}
             <select
               value={days}
               onChange={(event) => setDays(Number(event.target.value))}
               className="rounded-control border border-slate-300 bg-white px-3 py-2"
             >
-              <option value={14}>14 days</option>
-              <option value={28}>28 days</option>
-              <option value={42}>42 days</option>
-              <option value={90}>90 days</option>
+              <option value={14}>{t('14 days', '14 päeva')}</option>
+              <option value={28}>{t('28 days', '28 päeva')}</option>
+              <option value={42}>{t('42 days', '42 päeva')}</option>
+              <option value={90}>{t('90 days', '90 päeva')}</option>
             </select>
           </label>
         }
       />
 
-      {loading && <div className="app-panel">Building the team-level work network...</div>}
+      {loading && (
+        <div className="app-panel">
+          {t('Loading team collaboration…', 'Laadin tiimide koostöö andmeid…')}
+        </div>
+      )}
       {!loading && error && (
         <div className="rounded-container border border-red-200 bg-red-50 p-5 text-red-800">
-          {error}
+          <p role="alert">
+            {t(
+              'Could not load team collaboration data.',
+              'Tiimide koostöö andmeid ei saanud laadida.'
+            )}
+          </p>
+          <button
+            type="button"
+            className="mt-2 font-semibold underline"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            {t('Try again', 'Proovi uuesti')}
+          </button>
         </div>
       )}
       {!loading && !error && !canView && (
         <div className="app-panel">
-          <h2>Leadership access required</h2>
-          <p className="app-muted">The organization-level work network is restricted.</p>
+          <h2>{t('Leadership access required', 'Vajalik on juhtimisõigus')}</h2>
+          <p className="app-muted">
+            {t(
+              'The organization-level work network is restricted.',
+              'Kogu organisatsiooni koostöövaade on piiratud ligipääsuga.'
+            )}
+          </p>
         </div>
       )}
 
-      {!loading && !error && canView && network && (
+      {!loading && !error && canView && network && readiness && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-            {[
-              ['Measured teams', network.summary.measuredTeams],
-              ['Organizer links', network.summary.measurableOrganizerLinks],
-              ['Invite responses', network.summary.measurableInviteResponses],
-              ['Concentrated', network.summary.concentratedInterfaces],
-              ['Data readiness', readiness.label],
-            ].map(([label, value]) => (
-              <div key={label} className="app-dashboard-card">
-                <span className="app-dashboard-card-value">{value}</span>
-                <span className="app-dashboard-card-label">{label}</span>
-              </div>
-            ))}
-          </div>
-
-          {!readiness.ready && <ReadinessNotice readiness={readiness} />}
-
-          {readiness.ready && (network.actualEdges || []).length === 0 && (
-            <section className="app-panel border-amber-200 bg-amber-50">
-              <h2 className="text-lead font-bold text-amber-950">
-                No reportable cross-team connections
-              </h2>
-              <p className="mt-2 text-caption leading-6 text-amber-900">
-                This does not mean teams are not collaborating. No observed team pair met the
-                evidence and privacy rules for this reporting period.
-                {network.summary?.suppressedConnections > 0
-                  ? ` ${network.summary.suppressedConnections} observed connection(s) were excluded by reporting rules.`
-                  : ' No qualifying observed connection was available in the returned network evidence.'}
-              </p>
-              <div className="mt-3 grid gap-2 sm:grid-cols-3 text-caption text-amber-950">
-                <p>
-                  <strong>Eligible teams:</strong> {readiness.eligibleTeams ?? 'Not available'}
-                </p>
-                <p>
-                  <strong>Observed interaction events:</strong>{' '}
-                  {readiness.interactionEvents ?? 'Not available'}
-                </p>
-                <p>
-                  <strong>Period:</strong> {network.period?.days ?? 'Unknown'} days
-                </p>
-              </div>
-              <p className="mt-3 text-caption text-amber-900">
-                Check the source coverage immediately below. Calendar, Teams and email metadata only
-                contribute when ingested, mapped and supported by this analysis.
-              </p>
-            </section>
+          {network.period?.currentStart && network.period?.currentEnd && (
+            <p className="text-sm font-semibold text-slate-700">
+              {t('Rolling period', 'Jooksev periood')}: {formatDate(network.period.currentStart)} –{' '}
+              {formatDate(network.period.currentEnd)}
+            </p>
           )}
-
-          {readiness.ready && <LeadershipQuestions questions={network.leadershipQuestions || []} />}
-
-          <SourceCoveragePanel coverage={network.sourceCoverage || readiness.sourceCoverage} />
-
-          {readiness.ready && <TeamDemandTable teams={network.teamDemand || []} />}
-          {readiness.ready && <CollaborationMatrix edges={network.actualEdges || []} />}
-
-          <section className="app-panel">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <p className="app-eyebrow">Network evidence</p>
-                <h2 className="text-lead font-bold text-slate-900">Formal vs. observed links</h2>
-                <p className="mt-2 max-w-3xl text-caption text-slate-600">
-                  Dashed lines are formal cross-team reporting links. Teal lines align with the
-                  reporting map. Amber lines are work connections worth reviewing in context.
-                </p>
-              </div>
-              <div className="rounded-control bg-slate-100 px-3 py-2 text-caption font-semibold text-slate-600">
-                {network.period.days}-day window · {readiness.score}/100 data readiness
-              </div>
+          {readiness.ready ? (
+            <RankedLinks edges={network.actualEdges || []} days={days} et={et} />
+          ) : (
+            <ReadinessNotice readiness={readiness} et={et} />
+          )}
+          <details className="app-panel space-y-5">
+            <summary className="cursor-pointer font-semibold text-slate-900">
+              {t('View sources and coverage', 'Vaata allikaid ja andmete katvust')}
+            </summary>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+              {[
+                ['Measured teams', network.summary.measuredTeams],
+                ['Organizer links', network.summary.measurableOrganizerLinks],
+                ['Invite responses', network.summary.measurableInviteResponses],
+                ['Concentrated', network.summary.concentratedInterfaces],
+                ['Data readiness', readiness.label],
+              ].map(([label, value]) => (
+                <div key={label} className="app-dashboard-card">
+                  <span className="app-dashboard-card-value">{value}</span>
+                  <span className="app-dashboard-card-label">{label}</span>
+                </div>
+              ))}
             </div>
-            {network.actualEdges?.length > 0 ? (
-              <>
-                <div className="mt-5 flex flex-wrap gap-4 text-caption font-semibold text-slate-600">
-                  <span>
-                    <span className="mr-2 inline-block w-8 border-t-2 border-dashed border-slate-400" />
-                    Formal
-                  </span>
-                  <span>
-                    <span className="mr-2 inline-block h-1 w-8 rounded bg-teal-700" />
-                    Aligned observed
-                  </span>
-                  <span>
-                    <span className="mr-2 inline-block h-1 w-8 rounded bg-amber-600" />
-                    Unmapped observed
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <NetworkMap
-                    nodes={network.nodes}
-                    formalEdges={network.formalEdges}
-                    actualEdges={network.actualEdges}
-                    ready={readiness.ready}
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="mt-5 rounded-container border border-dashed border-amber-300 bg-amber-50/60 p-5">
-                <p className="text-caption font-bold uppercase tracking-wider text-amber-800">
-                  Coverage diagnostic
-                </p>
-                <p className="mt-2 text-caption leading-6 text-amber-950">
-                  The network is intentionally not rendered as a giant empty graph. Use the evidence
-                  above to resolve the limiting condition first.
-                </p>
-                {readiness.reasons?.length > 0 && (
-                  <ul className="mt-3 list-disc space-y-1 pl-5 text-caption text-amber-950">
-                    {readiness.reasons.map((reason) => (
-                      <li key={reason}>{reason}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </section>
 
-          {readiness.ready && (
-            <section className="app-panel">
-              <div className="flex items-end justify-between gap-4">
-                <div>
-                  <p className="app-eyebrow">Strongest interfaces</p>
-                  <h2 className="text-lead font-bold text-slate-900">
-                    Where teams depend on each other
-                  </h2>
-                </div>
-                <span className="text-caption text-slate-500">
-                  Previous {days} days used for trend
-                </span>
-              </div>
-              {network.actualEdges.length === 0 ? (
-                <p className="mt-4 text-caption text-slate-600">
-                  No team-pair link met the five-contributor privacy threshold in this period.
+            {readiness.ready && (network.actualEdges || []).length === 0 && (
+              <section className="app-panel border-amber-200 bg-amber-50">
+                <h2 className="text-lead font-bold text-amber-950">
+                  No reportable cross-team connections
+                </h2>
+                <p className="mt-2 text-caption leading-6 text-amber-900">
+                  This does not mean teams are not collaborating. No observed team pair met the
+                  evidence and privacy rules for this reporting period.
+                  {network.summary?.suppressedConnections > 0
+                    ? ` ${network.summary.suppressedConnections} observed connection(s) were excluded by reporting rules.`
+                    : ' No qualifying observed connection was available in the returned network evidence.'}
                 </p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-3 text-caption text-amber-950">
+                  <p>
+                    <strong>Eligible teams:</strong> {readiness.eligibleTeams ?? 'Not available'}
+                  </p>
+                  <p>
+                    <strong>Observed interaction events:</strong>{' '}
+                    {readiness.interactionEvents ?? 'Not available'}
+                  </p>
+                  <p>
+                    <strong>Period:</strong> {network.period?.days ?? 'Unknown'} days
+                  </p>
+                </div>
+                <p className="mt-3 text-caption text-amber-900">
+                  Check the source coverage immediately below. Calendar, Teams and email metadata
+                  only contribute when ingested, mapped and supported by this analysis.
+                </p>
+              </section>
+            )}
+
+            <SourceCoveragePanel coverage={network.sourceCoverage || readiness.sourceCoverage} />
+          </details>
+
+          {readiness.ready && <TeamDemandTable teams={network.teamDemand || []} et={et} />}
+
+          <details className="app-panel">
+            <summary className="cursor-pointer font-semibold text-slate-900">
+              {t(
+                'View the collaboration map and meeting matrix',
+                'Vaata koostöökaarti ja koosolekute tabelit'
+              )}
+            </summary>
+            {readiness.ready && <CollaborationMatrix edges={meetingEdges} et={et} />}
+            <section className="mt-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="app-eyebrow">{t('Map', 'Kaart')}</p>
+                  <h3 className="text-lead font-bold text-slate-900">
+                    {t('Formal and observed links', 'Ametlikud ja andmetes nähtavad seosed')}
+                  </h3>
+                  <p className="mt-2 max-w-3xl text-caption text-slate-600">
+                    {t(
+                      'Dashed lines show formal reporting. Solid lines show measured team links. Colour distinguishes whether the link also appears in the formal structure.',
+                      'Katkendjoon näitab ametlikku alluvussuhet. Pidevjoon näitab andmetes nähtavat tiimide seost. Värv eristab, kas seos on näha ka ametlikus struktuuris.'
+                    )}
+                  </p>
+                </div>
+                <div className="rounded-control bg-slate-100 px-3 py-2 text-caption font-semibold text-slate-600">
+                  {network.period?.days ?? days} {t('days', 'päeva')}
+                </div>
+              </div>
+              {measuredEdges.length > 0 || network.formalEdges?.length > 0 ? (
+                <>
+                  <div className="mt-5 flex flex-wrap gap-4 text-caption font-semibold text-slate-600">
+                    <span>
+                      <span className="mr-2 inline-block w-8 border-t-2 border-dashed border-slate-400" />
+                      {t('Formal', 'Ametlik')}
+                    </span>
+                    <span>
+                      <span className="mr-2 inline-block h-1 w-8 rounded bg-teal-700" />
+                      {t('Observed and formal', 'Nähtav ka ametlikus struktuuris')}
+                    </span>
+                    <span>
+                      <span className="mr-2 inline-block h-1 w-8 rounded bg-amber-600" />
+                      {t('Observed only', 'Nähtav ainult andmetes')}
+                    </span>
+                  </div>
+                  <div className="mt-4">
+                    <NetworkMap
+                      nodes={network.nodes}
+                      formalEdges={network.formalEdges}
+                      actualEdges={measuredEdges}
+                      ready={readiness.ready}
+                      et={et}
+                    />
+                  </div>
+                </>
               ) : (
-                <div className="mt-5 overflow-x-auto">
-                  <table className="min-w-full text-left text-caption">
-                    <thead className="border-b border-slate-200 text-caption uppercase tracking-wider text-slate-500">
-                      <tr>
-                        <th className="px-3 py-3">Interface</th>
-                        <th className="px-3 py-3">Structure</th>
-                        <th className="px-3 py-3">Meetings</th>
-                        <th className="px-3 py-3">Dominant direction</th>
-                        <th className="px-3 py-3">Invite load</th>
-                        <th className="px-3 py-3">Evidence source</th>
-                        <th className="px-3 py-3">Concentration</th>
-                        <th className="px-3 py-3">Trend</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {network.actualEdges.slice(0, 12).map((edge) => (
-                        <tr key={edge.id} className="border-b border-slate-100 text-slate-700">
-                          <td className="px-3 py-4 font-semibold text-slate-900">
-                            {edge.teamAName} ↔ {edge.teamBName}
-                          </td>
-                          <td className="px-3 py-4">
-                            {edge.formalConnection ? 'Formally linked' : 'Unmapped observed link'}
-                          </td>
-                          <td className="px-3 py-4">
-                            {edge.meetingCount} · {edge.meetingHours}h
-                          </td>
-                          <td className="px-3 py-4">
-                            {edge.dominantDirection ? (
-                              <>
-                                <p className="font-semibold text-slate-900">
-                                  {edge.dominantDirection.fromTeamName} →{' '}
-                                  {edge.dominantDirection.toTeamName}
-                                </p>
-                                <p className="mt-1 text-caption text-slate-500">
-                                  {pct(edge.dominantDirection.share)} of directed demand
-                                </p>
-                              </>
-                            ) : (
-                              <span className="text-slate-500">No direction measured</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-4">
-                            <p className="font-semibold text-slate-900">
-                              {hours(edge.inviteeHours)}
-                            </p>
-                            <p className="mt-1 text-caption text-slate-500">
-                              {number(edge.inviteCount)} invited slots
-                            </p>
-                          </td>
-                          <td className="px-3 py-4">
-                            <p className="font-semibold text-slate-900">
-                              {edge.sourceTypes?.length ? edge.sourceTypes.join(' + ') : 'Measured'}
-                            </p>
-                            <p className="mt-1 text-caption text-slate-500">
-                              {edge.sourceLabels?.join(', ') || edge.sourceBasis || 'Metadata'}
-                            </p>
-                          </td>
-                          <td className="px-3 py-4">{pct(edge.bridgeConcentration)}</td>
-                          <td className="px-3 py-4">{trend(edge.trendPct)}</td>
-                        </tr>
+                <div className="mt-5 rounded-container border border-dashed border-amber-300 bg-amber-50/60 p-5">
+                  <p className="text-caption font-bold uppercase tracking-wider text-amber-800">
+                    {t('Data coverage', 'Andmete katvus')}
+                  </p>
+                  <p className="mt-2 text-caption leading-6 text-amber-950">
+                    {t(
+                      'No team links can be shown yet. Check sources and assignments above.',
+                      'Tiimide seoseid ei saa veel kuvada. Kontrolli eespool andmeallikaid ja tiimide koosseisu.'
+                    )}
+                  </p>
+                  {readiness.reasons?.length > 0 && (
+                    <ul className="mt-3 list-disc space-y-1 pl-5 text-caption text-amber-950">
+                      {readiness.reasons.map((reason) => (
+                        <li key={reason}>{reason}</li>
                       ))}
-                    </tbody>
-                  </table>
+                    </ul>
+                  )}
                 </div>
               )}
             </section>
+          </details>
+
+          {readiness.ready && (network.leadershipQuestions || []).length > 0 && (
+            <details className="app-panel">
+              <summary className="cursor-pointer font-semibold text-slate-900">
+                {t('View detailed findings', 'Vaata tähelepanekuid lähemalt')}
+              </summary>
+              <LeadershipQuestions questions={network.leadershipQuestions} />
+            </details>
           )}
 
           {readiness.ready && (
@@ -785,15 +934,23 @@ export default function WorkNetwork() {
                       <button
                         type="button"
                         onClick={() => trackAction(insight)}
-                        disabled={Boolean(tracked[insight.id] || insight.tracking)}
+                        disabled={
+                          tracked[actionKey(insight)] === 'saving' ||
+                          tracked[actionKey(insight)] === 'saved' ||
+                          Boolean(insight.tracking)
+                        }
                         className="mt-5 rounded-control bg-teal-700 px-4 py-2 text-caption font-semibold text-white hover:bg-teal-800 disabled:cursor-default disabled:bg-slate-400"
                       >
-                        {tracked[insight.id] === 'saving'
-                          ? 'Adding...'
-                          : tracked[insight.id] ||
-                            (insight.tracking
-                              ? `Tracked · review ${new Date(insight.tracking.recheckDate).toLocaleDateString()}`
-                              : 'Track this action')}
+                        {tracked[actionKey(insight)] === 'saving'
+                          ? t('Adding…', 'Lisamine…')
+                          : tracked[actionKey(insight)] === 'saved' || insight.tracking
+                            ? t('Action tracked', 'Tegevus on jälgimisel')
+                            : tracked[actionKey(insight)] === 'error'
+                              ? t(
+                                  'Could not save. Try again',
+                                  'Ei saanud salvestada. Proovi uuesti'
+                                )
+                              : t('Track this action', 'Jälgi seda tegevust')}
                       </button>
                     </article>
                   ))}
@@ -869,10 +1026,13 @@ export default function WorkNetwork() {
           )}
 
           <section className="rounded-container border border-slate-200 bg-slate-50 p-5 text-caption text-slate-600">
-            <strong className="text-slate-900">Privacy and interpretation:</strong>{' '}
-            {network.privacy.note} Team-pair metrics require at least{' '}
-            {network.privacy.minimumContributors} contributors. A line means observed coordination,
-            not communication quality, sentiment, or causation.
+            <strong className="text-slate-900">
+              {t('Privacy and interpretation:', 'Privaatsus ja tõlgendamine:')}
+            </strong>{' '}
+            {t(
+              'Team-pair results are only shown when there is enough data to protect privacy. A link does not establish work quality, sentiment, or causation.',
+              'Tiimipaari andmeid kuvatakse ainult siis, kui neid on privaatsuse kaitsmiseks piisavalt. Seos ei näita töö kvaliteeti, osaliste hoiakuid ega muutuse põhjust.'
+            )}
           </section>
         </div>
       )}

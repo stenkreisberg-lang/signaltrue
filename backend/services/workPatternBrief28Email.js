@@ -1,16 +1,10 @@
+import { describeWorkPatternDecision, workPatternLabels as labels } from './workPatternDecision.js';
+
 const esc = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
   );
-const labels = {
-  meeting_hours: [
-    'Koosolekutunnid kalendrikasutaja kohta',
-    'Meeting hours per calendar contributor',
-  ],
-  focus_time: ['Vaba kalendriaeg kasutaja kohta', 'Available calendar time per contributor'],
-  after_hours: ['Tööväliste sõnumite osakaal', 'Share of after-hours messages'],
-};
 export function renderWorkPatternBrief28Email(
   report,
   { appUrl = 'https://www.signaltrue.ai' } = {}
@@ -30,7 +24,8 @@ export function renderWorkPatternBrief28Email(
   const fmt = (v, unit) =>
     Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : ' h') : '—';
   const organization = report.groups[0];
-  const review = organization.calendarReview;
+  const decision =
+    organization.decision || describeWorkPatternDecision(organization, report.locale);
   const status = (m) =>
     ({
       review: t('Vajab andmekontrolli', 'Needs data review'),
@@ -102,17 +97,6 @@ export function renderWorkPatternBrief28Email(
           : '')
     )
     .join('');
-  const next =
-    organization.nextAction ||
-    (review
-      ? t(
-          'Personalijuht kontrollib pikki kalendrikirjeid enne töökorralduse muutmist.',
-          'HR should check long calendar entries before changing how teams work.'
-        )
-      : t(
-          'Valige tiimiga üks võrreldav muutus, leppige kokku järgmine samm ja kontrollkuupäev.',
-          'Pick one comparable change with the team and agree an action and review date.'
-        ));
   const url = esc(
     appUrl.replace(/\/$/, '') + '/app/latest-brief?report=' + encodeURIComponent(report.id)
   );
@@ -137,19 +121,30 @@ export function renderWorkPatternBrief28Email(
         d(fin(report.periodEnd))
     ) +
     '</p>' +
-    (review
-      ? '<p style="background:#fff4db;color:#80500d;padding:11px;font-size:13px;"><strong>' +
-        esc(t('Vajab andmekontrolli', 'Needs data review')) +
-        '</strong><br>' +
-        esc(
-          t('Pikim arvesse läinud kalendrikirje: ', 'Longest recorded calendar entry: ') +
-            Math.floor(review.longestMinutes / 60) +
-            ' h ' +
-            Math.round(review.longestMinutes % 60) +
-            ' min.'
-        ) +
-        '</p>'
-      : '') +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:14px;background:' +
+    (decision.kind === 'calendar_check' || decision.kind === 'verify_coverage'
+      ? '#fff4db'
+      : '#ecf7f3') +
+    ';"><h2 style="margin:0 0 10px;font-size:19px;color:#182b38;">' +
+    esc(decision.headline) +
+    '</h2><p style="font-size:14px;margin:6px 0;"><strong>' +
+    esc(t('Mis muutus?', 'What changed?')) +
+    '</strong> ' +
+    esc(decision.evidence) +
+    '</p><p style="font-size:14px;margin:6px 0;"><strong>' +
+    esc(t('Mida see tähendab?', 'What does it mean?')) +
+    '</strong> ' +
+    esc(decision.meaning) +
+    '</p><p style="font-size:14px;margin:6px 0;"><strong>' +
+    esc(t('Järgmine samm', 'Next step')) +
+    '</strong> ' +
+    esc(decision.action) +
+    '</p></td></tr></table>' +
+    '<p style="margin:16px 0;"><a href="' +
+    url +
+    '" style="display:inline-block;background:#087b78;color:#fff;text-decoration:none;padding:11px 15px;border-radius:5px;font-weight:bold;">' +
+    esc(t('Ava sama nelja nädala vaade', 'Open this exact four-week report')) +
+    '</a></p>' +
     '<table width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;">' +
     '<tr>' +
     cell(esc(t('Mõõdik', 'Metric'))) +
@@ -172,15 +167,6 @@ export function renderWorkPatternBrief28Email(
       )
     ) +
     '</p>' +
-    '<h2 style="font-size:15px;margin-top:18px;">' +
-    esc(t('Järgmine samm', 'Next step')) +
-    '</h2>' +
-    '<p style="font-size:13px;">' +
-    esc(next) +
-    '</p><p style="margin-top:20px;"><a href="' +
-    url +
-    '" style="display:inline-block;background:#087b78;color:#fff;text-decoration:none;padding:11px 15px;border-radius:5px;font-weight:bold;">' +
-    esc(t('Ava sama nelja nädala vaade', 'Open this exact four-week report')) +
-    '</a></p></td></tr></table></td></tr></table></body></html>';
+    '</td></tr></table></td></tr></table></body></html>';
   return { html, attachments: [], reportId: report.id };
 }

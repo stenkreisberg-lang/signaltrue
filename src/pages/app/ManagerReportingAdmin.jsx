@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import AppShell, { PageHeader } from '../../components/app/AppShell';
 import api from '../../utils/api';
+import { Link, useLocation } from 'react-router-dom';
 
 function currentUser() {
   try {
@@ -47,6 +48,14 @@ export default function ManagerReportingAdmin() {
     load();
   }, [load]);
 
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = hash.slice(1);
+    if (directory && ['invitations'].includes(id)) {
+      document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [hash, directory]);
+
   const run = async (task, message) => {
     setBusy(true);
     setError('');
@@ -66,6 +75,8 @@ export default function ManagerReportingAdmin() {
   const employees = directory?.users || [];
   const teams = directory?.teams || [];
   const assignments = directory?.assignments || [];
+  const count = (status) => assignments.filter((item) => item.status === status).length;
+  const teamsWithoutManagers = structure?.teams?.filter((item) => !item.formalManagerUserId) || [];
   const employee = employees.find((u) => u.id === person);
   const selectedTeam = teams.find((t) => t.id === team);
   const teamDetails = structure?.teams?.find((t) => t.id === team);
@@ -145,6 +156,43 @@ export default function ManagerReportingAdmin() {
             'Siin kinnitab personalijuht, kes näeb konkreetse tiimi andmeid. Organisatsiooni struktuuri lisamine üksi ligipääsu ei anna.'
           )}
         />
+        {directory && (
+          <section className="app-panel border-teal-200" aria-labelledby="invitation-checklist">
+            <h2 id="invitation-checklist" className="text-lg font-bold">
+              {tr('Invitation checklist', 'Kutsete seis')}
+            </h2>
+            <dl className="mt-2 grid gap-3 text-sm sm:grid-cols-3">
+              {[
+                ['pending', tr('Prepared, not sent', 'Kutse saatmata')],
+                ['invited', tr('Awaiting acceptance', 'Ootab vastuvõtmist')],
+                ['active', tr('Accepted and active', 'Ligipääs aktiivne')],
+              ].map(([status, label]) => (
+                <div key={status} className="rounded-lg border border-slate-200 px-3 py-2">
+                  <dt>{label}</dt>
+                  <dd className="text-xl font-semibold">{count(status)}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-sm text-slate-600">
+              {tr(
+                'An accepted invitation does not confirm data coverage for the team.',
+                'Vastu võetud kutse ei kinnita, et tiimi aruandes on piisavalt andmeid.'
+              )}{' '}
+              <Link to="/app/signal-coverage#source-status" className="underline">
+                {tr('Check sources', 'Kontrolli andmeallikaid')}
+              </Link>
+            </p>
+            {teamsWithoutManagers.length > 0 && (
+              <p className="mt-2 text-sm text-slate-700">
+                {tr('Teams without a formal manager: ', 'Tiimid, millel pole struktuuris juhti: ')}
+                {teamsWithoutManagers.map((item) => item.name).join(', ')}.{' '}
+                <Link to="/app/employees#team-structure" className="underline">
+                  {tr('Check the roster', 'Vaata tiimide struktuuri')}
+                </Link>
+              </p>
+            )}
+          </section>
+        )}
         <section className="app-panel border-blue-200">
           <h2 className="text-lg font-bold">
             {tr('How access works', 'Kuidas juht ligipääsu saab?')}
@@ -360,7 +408,7 @@ export default function ManagerReportingAdmin() {
             </div>
           )}
         </section>
-        <section className="app-panel space-y-3">
+        <section id="invitations" className="app-panel space-y-3 scroll-mt-24">
           <h2 className="text-lg font-bold">
             {tr('3. Invitations & current authorisations', '3. Kutsed ja kehtivad õigused')}
           </h2>
