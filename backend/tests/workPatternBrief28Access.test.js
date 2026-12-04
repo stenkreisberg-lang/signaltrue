@@ -6,6 +6,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
+import Team from '../models/team.js';
 import SavedBrief from '../models/workPatternBrief28.js';
 import { authenticateToken } from '../middleware/auth.js';
 
@@ -47,15 +48,18 @@ test('one archived report is used by delivery and UI, while a different tenant c
     name: 'Archive B',
     settings: { rollingWorkPatternBriefEnabled: true },
   });
-  const employee = (orgId, email, role = 'hr_admin') =>
-    User.create({
+  const employee = async (orgId, email, role = 'hr_admin') => {
+    const team = await Team.create({ name: 'Sample department', orgId });
+    return User.create({
       name: 'Test User',
       orgId,
+      teamId: team._id,
       email,
       role,
       accountStatus: 'active',
       password: 'testing-password123',
     });
+  };
   const alice = await employee(orgA._id, 'a@example.com');
   const bob = await employee(orgB._id, 'b@example.com');
   const manager = await employee(orgA._id, 'c@example.com', 'team_member');

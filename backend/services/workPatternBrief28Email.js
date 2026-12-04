@@ -43,6 +43,20 @@ export function renderWorkPatternBrief28Email(
     '">' +
     content +
     '</td>';
+  // Plain HTML bars keep the four-point comparison readable even when an
+  // email client strips images. Values and missing points remain explicit.
+  const bar = (point, metric) => {
+    if (!Number.isFinite(point.value)) return '';
+    const max = Math.max(1, ...metric.points.map((item) => item.value).filter(Number.isFinite));
+    const width = Math.max(2, Math.round((34 * point.value) / max));
+    return (
+      '<br><span aria-hidden="true" style="display:inline-block;height:3px;width:' +
+      width +
+      'px;background:' +
+      (point.flagged ? '#aa762b' : '#236caa') +
+      ';"></span>'
+    );
+  };
   const last = organization.metrics[0].points;
   const rows = organization.metrics
     .map(
@@ -72,7 +86,8 @@ export function renderWorkPatternBrief28Email(
                 ';">' +
                 esc(fmt(point.value, m.unit)) +
                 (point.flagged ? ' *' : '') +
-                '</span>',
+                '</span>' +
+                bar(point, m),
               'text-align:right;white-space:nowrap;'
             )
           )
