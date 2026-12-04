@@ -60,3 +60,51 @@ test('manager can act on a measured change and switch teams without carrying dra
   await expect(page.getByRole('heading', { name: 'Alpha planning meetings' })).toHaveCount(0);
   await expect(title).toHaveValue('');
 });
+
+for (const executive of [false, true]) {
+  test(`private pilot workload shows the right views (executive: ${executive})`, async ({ page }) => {
+    const user = { name: 'QA user', role: 'team_member', orgId: 'example-org', id: 'test-1' };
+    await page.addInitScript((profile) => {
+      localStorage.setItem('token', 'local-test-session');
+      localStorage.setItem('user', JSON.stringify(profile));
+    }, user);
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const window = {
+        periodStart: '2026-11-23T00:00:00Z', periodEnd: '2026-11-30T00:00:00Z', timezone: 'UTC',
+      };
+      if (path === '/api/auth/me') return route.fulfill({ json: user });
+      if (path.endsWith('/me/teams')) {
+        const teams = executive ? [] : [{ teamId: 'alpha', name: 'Example Alpha' }];
+        return route.fulfill({ json: { teams, locale: 'en', pilotWorkload: { teams: true, executive } } });
+      }
+      if (path.endsWith('/me/deliveries')) return route.fulfill({ json: { deliveries: [] } });
+      if (path.endsWith('/trends')) return route.fulfill({ json: { eligible: false } });
+      if (executive && path.endsWith('/me/leadership-workload')) {
+        return route.fulfill({ json: { ...window, company: { meetingHours: 9 }, managers: { meetingHours: 12 } } });
+      }
+      if (!executive && path.endsWith('/teams/alpha/workload')) {
+        return route.fulfill({
+          json: { ...window, team: { meetingHours: 4 }, teamIncludingMe: { meetingHours: 6 }, personal: { meetingHours: 8 } },
+        });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+    await page.goto('/app/manager');
+    if (executive) {
+      await expect(page.getByRole('heading', { name: 'Whole organisation' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Managers as one team' })).toBeVisible();
+      await expect(page.getByText('12', { exact: true })).toBeVisible();
+      await expect(page.getByText('My results (visible only to me)')).toHaveCount(0);
+    } else {
+      await expect(page.getByRole('heading', { name: 'My team excluding me' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'My results (visible only to me)' })).toBeVisible();
+      const toggle = page.getByRole('checkbox', { name: 'Include me in the team results' });
+      await expect(toggle).not.toBeChecked();
+      await toggle.check();
+      await expect(page.getByRole('heading', { name: 'My team including me' })).toBeVisible();
+      await expect(page.getByText('6', { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Managers as one team' })).toHaveCount(0);
+    }
+  });
+}

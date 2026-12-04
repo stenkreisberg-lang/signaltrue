@@ -201,6 +201,11 @@ const organizationSchema = new mongoose.Schema(
       timezone: { type: String, default: 'UTC' },
       reportLanguage: { type: String, enum: ['en', 'et'] },
       timezoneConfirmedAt: { type: Date },
+      // Explicit per-tenant pilot. This field is not exposed in general settings.
+      pilotWorkload: {
+        enabled: { type: Boolean, default: false },
+        executiveUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      },
       workdayStart: { type: String, default: '09:00' },
       workdayEnd: { type: String, default: '17:00' },
       // Optional, client-provided input. Reports never invent a labor-cost assumption.

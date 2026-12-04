@@ -9,6 +9,8 @@ import Team from '../models/team.js';
 import User from '../models/user.js';
 import ManagerAssignment from '../models/managerAssignment.js';
 import ManagerInvitation from '../models/managerInvitation.js';
+import WorkEvent from '../models/workEvent.js';
+import {completedReportingWeek} from '../utils/reportingPeriods.js';
 import {hashSecret,hashInvitedEmail} from '../services/managerIntelligenceService.js';
 
 jest.setTimeout(120000);
@@ -167,3 +169,63 @@ describe('directory-synced manager onboarding', () => {
   expect(appointments.find(a => String(a.teamId) === first.id).weeklyEmailEnabled).toBe(false);
   expect(appointments.find(a => String(a.teamId) === second.id).weeklyEmailEnabled).toBe(true);
  });
+
+
+describe('opt-in pilot workload views', () => {
+ test('applies exact live scope, self-only metrics, CEO access, and source privacy floors', async () => {
+  const org=await Organization.create({name:'Pilot'});
+  const otherOrg=await Organization.create({name:'Other'});
+  const dept=await Team.create({name:'Operations',orgId:org._id});
+  const otherDept=await Team.create({name:'Finance',orgId:org._id});
+  const manager=await employee(org._id,dept._id,'pilot-manager@example.com');
+  const second=await employee(org._id,dept._id,'pilot-other-manager@example.com');
+  const analyst=await employee(org._id,dept._id,'pilot-analyst@example.com');
+  const analyst2=await employee(org._id,dept._id,'pilot-analyst2@example.com');
+  const executive=await employee(org._id,otherDept._id,'pilot-ceo@example.com');
+  const outsider=await employee(otherOrg._id,oid(),'pilot-outsider@example.com');
+  await Organization.updateOne({_id:org._id},{$set:{'settings.pilotWorkload':{
+    enabled:true, executiveUserId:executive._id,
+  }}});
+  for (const [member,team] of [[manager,dept],[second,otherDept]]) {
+    await Team.updateOne({_id:team._id},{$set:{structure:{
+      managerUserId:member._id,source:'hr',verifiedAt:new Date(),verifiedBy:executive._id,
+    }}});
+  }
+  const assignment=await ManagerAssignment.create({orgId:org._id,teamId:dept._id,
+    managerUserId:manager._id,status:'pending',invitedBy:executive._id});
+  const timestamp=completedReportingWeek().periodStart;
+  for (const [user,minutes] of [[manager,240],[second,360],[analyst,60],[analyst2,180],[executive,240],[outsider,500]]) {
+    await WorkEvent.create({orgId:user.orgId,teamId:user.teamId,actorUserId:user._id,
+      eventType:'meeting',source:'microsoft-outlook',externalId:'meeting-'+user.id,
+      timestamp,metadata:{durationMinutes:minutes}});
+  }
+  const root='/api/manager-intelligence';
+  const deptPath=root+'/teams/'+dept.id+'/workload';
+  const execPath=root+'/me/leadership-workload';
+  await request(app).get(deptPath).set(bearer(manager)).expect(403);
+  await ManagerAssignment.updateOne({_id:assignment._id},{$set:{status:'active',acceptedAt:new Date()}});
+  const deptResult=await request(app).get(deptPath).set(bearer(manager)).expect(200);
+  expect(deptResult.headers['cache-control']).toMatch(/no-store/);
+  expect(deptResult.body).toMatchObject({
+    team:{meetingHours:2,messages:null},teamIncludingMe:{meetingHours:2.7,messages:null},
+    personal:{meetingHours:4,messages:null},
+  });
+  expect(JSON.stringify(deptResult.body)).not.toContain(manager.id);
+  await request(app).get(root+'/teams/'+otherDept.id+'/workload').set(bearer(manager)).expect(403);
+  for (const user of [manager,analyst,outsider]) {
+    await request(app).get(execPath).set(bearer(user)).expect(403);
+  }
+  const supportSession=jwt.sign({userId:executive.id,orgId:org.id,impersonatedBy:manager.id},SECRET);
+  await request(app).get(execPath).set({Authorization:'Bearer '+supportSession}).expect(403);
+  const leadership=await request(app).get(execPath).set(bearer(executive)).expect(200);
+  expect(leadership.body).toMatchObject({company:{meetingHours:3.6},managers:{meetingHours:5}});
+  expect(leadership.body.personal).toBeUndefined();
+  await User.updateOne({_id:analyst2._id},{$set:{accountStatus:'inactive'}});
+  const masked=await request(app).get(deptPath).set(bearer(manager)).expect(200);
+  expect(masked.body.team.meetingHours).toBeNull();
+  expect(masked.body.teamIncludingMe.meetingHours).toBeNull();
+  expect(masked.body.personal.meetingHours).toBe(4);
+  await User.updateOne({_id:executive._id},{$set:{accountStatus:'pending'}});
+  await request(app).get(execPath).set(bearer(executive)).expect(403);
+ });
+});

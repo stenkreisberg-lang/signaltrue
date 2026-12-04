@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import api from '../utils/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Activity } from 'lucide-react';
@@ -42,6 +43,18 @@ const Login = () => {
       if (sessionStorage.getItem('signaltrue_manager_invite_token')) {
         navigate('/app/manager/invite');
         return;
+      }
+
+      // The pilot is routed by server-verified appointments, never cached roles.
+      if (data.user.orgId && !sessionStorage.getItem('signaltrue:returnTo')) {
+        const access = await api
+          .get('/manager-intelligence/me/teams', { timeout: 3000 })
+          .catch(() => null);
+        const pilot = access?.data?.pilotWorkload;
+        if (pilot?.executive || (pilot?.teams && access?.data?.teams?.length)) {
+          navigate('/app/manager');
+          return;
+        }
       }
 
       // Redirect based on role
