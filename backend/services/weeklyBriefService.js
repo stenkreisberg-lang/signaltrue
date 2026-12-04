@@ -27,6 +27,9 @@ import { getReportTrendSeries } from './reportTrendService.js';
 import { renderVisualWeeklyEmail, renderVisualWeeklyEmailPackage } from './visualWeeklyEmailService.js';
 import { buildWeeklyBriefEnvelope } from './weeklyBriefDeliveryEnvelope.js';
 import { completedReportingWeek } from '../utils/reportingPeriods.js';
+import { rollingBriefOrg, saveRollingBrief, getLatestRollingBrief } from './workPatternBrief28.js';
+import { renderWorkPatternBrief28Email } from './workPatternBrief28Email.js';
+
 import { evaluateCountComparability } from '../utils/periodComparability.js';
 import {
   ACTIONABILITY,
@@ -3650,7 +3653,15 @@ export async function generateWeeklyBrief(orgId) {
 
 // Public-facing email and authenticated preview use the same saved metrics and
 // timeline data. Keep the underlying detailed generator for audits/dashboard.
-export async function generateClientWeeklyEmail(orgId, { withAssets = false } = {}) {
+export async function generateClientWeeklyEmail(orgId, { withAssets = false, issueDate = new Date() } = {}) {
+  const pilot = await rollingBriefOrg(orgId);
+  if (pilot) {
+    const report = withAssets ? await saveRollingBrief(pilot, issueDate) : await getLatestRollingBrief(pilot);
+    const email = renderWorkPatternBrief28Email(report, {
+      appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
+    });
+    return withAssets ? email : email.html;
+  }
   await generateWeeklyBrief(orgId);
   const [snapshot, trends] = await Promise.all([
     getLatestWeeklyBriefSnapshot(orgId),
@@ -3667,15 +3678,23 @@ export async function sendWeeklyBrief(orgId) {
   const org = await Organization.findById(orgId);
   if (!org) throw new Error(`Organization ${orgId} not found`);
 
-  const weekLabel = new Date().toLocaleDateString('en-US', {
+  const issueDate = new Date();
+  const { periodStart } = completedReportingWeek(issueDate, org.settings?.timezone || 'UTC');
+  const dispatchId = 'weekly:' + String(org._id) + ':' + periodStart.toISOString();
+  const priorDispatch = await WeeklyBriefDispatch.findById(dispatchId).lean();
+  if (priorDispatch?.status === 'sent') return {
+    skipped: true, reason: 'already_sent', dispatchId,
+    qaCopyStatus: priorDispatch.qaCopyStatus || 'unknown',
+  };
+  if (priorDispatch) throw new Error('Previous weekly delivery must be reconciled before retrying.');
+  const weekLabel = issueDate.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
+    timeZone: org.settings?.timezone || 'UTC',
   });
   const subject = `Weekly Intelligence Brief — ${org.name} — ${weekLabel}`;
 
-  // Always generate the brief first — we need it for the superadmin copy regardless
-  const { html, attachments } = await generateClientWeeklyEmail(orgId, { withAssets: true });
 
   // Automated SignalTrue reports are restricted to HR/admin account owners.
   // Employees, managers, executives and arbitrary override recipients must not receive them.
@@ -3688,8 +3707,9 @@ export async function sendWeeklyBrief(orgId) {
     throw new Error('No active authorised HR/admin recipient for org ' + org.name + '; delivery blocked.');
   }
 
-  const { periodStart } = completedReportingWeek(new Date(), org.settings?.timezone || 'UTC');
-  const dispatchId = 'weekly:' + String(org._id) + ':' + periodStart.toISOString();
+  const { html, attachments, reportId } = await generateClientWeeklyEmail(orgId, {
+    withAssets: true, issueDate,
+  });
   const envelope = buildWeeklyBriefEnvelope({ recipients, subject, html });
   try {
     // The _id unique constraint prevents parallel and repeated sends.
@@ -3697,6 +3717,7 @@ export async function sendWeeklyBrief(orgId) {
       _id: dispatchId, orgId: org._id, periodStart,
       status: 'sending', recipientCount: recipients.length,
       qaCopyStatus: envelope.qaCopyStatus,
+      ...(reportId ? { workPatternBriefId: reportId } : {}),
     });
   } catch (error) {
     if (error?.code !== 11000) throw error;

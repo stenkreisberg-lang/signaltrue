@@ -35,3 +35,14 @@ export function completedReportingWeek(reference = new Date(), timeZone = 'UTC')
   return { periodStart: at(-7), periodEnd: at(0), previousStart: at(-14),
     baselineStart: at(-49), timeZone };
 }
+
+// Seven-day bins that end at the start of the actual issue date, rather than
+// the last Sunday. Compute boundaries in local calendar days (including DST).
+export function rollingReportingWeeks(reference = new Date(), timeZone = 'UTC', count = 7) {
+  const local = localParts(reference, timeZone);
+  const day = Date.UTC(local.year, local.month - 1, local.day);
+  return Array.from({ length: count }, (_, i) => ({
+    start: localMidnightUtc(day - (count - i) * 7 * DAY, timeZone),
+    end: localMidnightUtc(day - (count - i - 1) * 7 * DAY, timeZone),
+  }));
+}

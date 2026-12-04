@@ -201,6 +201,7 @@ const organizationSchema = new mongoose.Schema(
       timezone: { type: String, default: 'UTC' },
       reportLanguage: { type: String, enum: ['en', 'et'] },
       timezoneConfirmedAt: { type: Date },
+      rollingWorkPatternBriefEnabled: { type: Boolean, default: false },
       // Explicit per-tenant pilot. This field is not exposed in general settings.
       pilotWorkload: {
         enabled: { type: Boolean, default: false },

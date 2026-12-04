@@ -1,6 +1,6 @@
 import express from 'express';
 import { sendWeeklyBrief, generateWeeklyBrief, generateClientWeeklyEmail } from '../services/weeklyBriefService.js';
-import { requireHROrAdmin, requireOrganizationAccess, requireRoles } from '../middleware/auth.js';
+import { requireHROrAdmin, requireOrganizationAccess, requireRoles, requireCurrentUserRoles } from '../middleware/auth.js';
 import {
   getLatestWeeklyBriefSnapshot,
   getWeeklyBriefSnapshotHistory,
@@ -17,6 +17,8 @@ import { reportVersion } from '../services/weeklyReportPresentationService.js';
 import { renderWeeklyHRPdf } from '../services/weeklyReportPdfService.js';
 import { pickTeamMeasurement, evaluateFollowUpMeasurement } from '../services/weeklyReportReviewService.js';
 import { renderVisualWeeklyEmail } from '../services/visualWeeklyEmailService.js';
+import { rollingBriefOrg, getSavedRollingBrief, getLatestRollingBrief, listRollingBriefs } from '../services/workPatternBrief28.js';
+import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 
 
 const router = express.Router();
@@ -72,6 +74,32 @@ async function addSnapshotFreshness(orgId, snapshot) {
     },
   };
 }
+
+// Rolling report snapshots are immutable and always looked up within the
+// current authorised tenant. A historic email never redirects to a new report.
+router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requireOrgContext, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    if (req.user.impersonatedBy) return res.status(403).json({ message: 'Not authorized' });
+    const requested = req.query.report;
+    if (requested != null && (typeof requested !== 'string' || !/^[a-f0-9]{24}$/i.test(requested)))
+      return res.status(400).json({ message: 'Invalid report reference' });
+    const org = await rollingBriefOrg(req.user.orgId);
+    if (!org) return res.status(404).json({ message: 'Four-week dashboard is not enabled' });
+    const report = requested ? await getSavedRollingBrief(org, requested) : await getLatestRollingBrief(org);
+    if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
+    if (req.query.format === 'email') {
+      const {html} = renderWorkPatternBrief28Email(report, {
+        appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
+      });
+      return res.type('html').send(html);
+    }
+    return res.json({ report, history: await listRollingBriefs(org) });
+  } catch (error) {
+    console.error('[WeeklyBrief] Four-week view unavailable:', error.message);
+    return res.status(500).json({ message: 'Unable to load four-week report' });
+  }
+});
 
 // GET /api/weekly-brief/latest - exact structured snapshot behind the emailed brief
 router.get('/latest', requireRoles(DASHBOARD_ROLES), requireOrgContext, async (req, res) => {
