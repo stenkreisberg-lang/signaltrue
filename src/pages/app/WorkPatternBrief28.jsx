@@ -34,8 +34,13 @@ const names = {
   ],
 };
 
-function Chart({ metric, date, format, title, labels }) {
-  const values = metric.points.map((point) => point.value).filter(Number.isFinite);
+function Chart({ metric, date, format, title }) {
+  const points = metric.points.map((point, index) =>
+    point.flagged || (metric.status === 'review' && index === metric.points.length - 1)
+      ? { ...point, value: null }
+      : point
+  );
+  const values = points.map((point) => point.value).filter(Number.isFinite);
   const max = Math.max(1, ...values, metric.baseline ?? 0);
   const x = (i) => 32 + i * 87;
   const y = (v) => 69 - (v / max) * 55;
@@ -43,11 +48,8 @@ function Chart({ metric, date, format, title, labels }) {
     <svg className="wp28-chart" viewBox="0 0 323 94" role="img" aria-label={title}>
       <title>{title}</title>
       <desc>
-        {metric.points
-          .map(
-            (point) =>
-              `${date(point.start)}: ${format(point.value, metric.unit)}${point.flagged ? ' (' + labels.flag + ')' : ''}`
-          )
+        {points
+          .map((point) => `${date(point.start)}: ${format(point.value, metric.unit)}`)
           .join('; ')}
       </desc>
       {[0, 0.5, 1].map((step) => (
@@ -70,12 +72,12 @@ function Chart({ metric, date, format, title, labels }) {
           strokeDasharray="4 4"
         />
       )}
-      {metric.points.map((point, i) => {
-        const previous = metric.points[i - 1];
+      {points.map((point, i) => {
+        const previous = points[i - 1];
         const shown = Number.isFinite(point.value);
         return (
           <g key={point.start}>
-            {shown && previous && Number.isFinite(previous.value) && point.continuous && (
+            {shown && previous && Number.isFinite(previous.value) && (
               <line
                 x1={x(i - 1)}
                 y1={y(previous.value)}
@@ -83,17 +85,12 @@ function Chart({ metric, date, format, title, labels }) {
                 y2={y(point.value)}
                 stroke="#236ca9"
                 strokeWidth="2.5"
+                strokeDasharray={point.continuous ? undefined : '5 4'}
+                data-trend-segment={point.continuous ? 'comparable' : 'different-coverage'}
               />
             )}
             {shown && (
-              <circle
-                cx={x(i)}
-                cy={y(point.value)}
-                r={point.flagged ? 4.3 : 3.5}
-                fill={point.flagged ? '#fff4db' : '#236ca9'}
-                stroke={point.flagged ? '#98631a' : 'none'}
-                strokeWidth={2}
-              >
+              <circle cx={x(i)} cy={y(point.value)} r={3.5} fill="#236ca9">
                 <title>
                   {date(point.start)}: {format(point.value, metric.unit)}
                 </title>
@@ -117,7 +114,13 @@ function displayUser() {
   }
 }
 
-export function WorkPatternBrief28({ report, history, overview = false, supportPreview = false }) {
+export function WorkPatternBrief28({
+  report,
+  history,
+  overview = false,
+  supportPreview = false,
+  calendarDiagnostics,
+}) {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
   const et = report.locale === 'et';
@@ -146,11 +149,10 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
   const labels = {
     organisation: t('Kogu organisatsioon', 'Whole organization'),
     managers: t('Juhtide tiim', 'Management team'),
-    flag: t('Vajab andmekontrolli', 'Needs data review'),
   };
   const status = (metric) =>
     ({
-      review: labels.flag,
+      review: t('Andmeid pole piisavalt', 'Insufficient data'),
       unavailable: t('Andmeid pole piisavalt', 'Insufficient data'),
       different_coverage: t('Eelmine nädal ei ole võrreldav', 'Prior week is not comparable'),
     })[metric.status];
@@ -161,34 +163,28 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
     ['after_hours', MessageSquare, t('Tööväline suhtlus', 'After-hours messages')],
   ];
   const metrics = selected.metrics.filter((item) => !filter || item.key === filter);
-  const review = selected.calendarReview;
-  const decision = selected.decision || {
-    kind: review ? 'calendar_check' : 'verify_coverage',
-    headline: review
-      ? t(
-          'Kontrolli koosolekuaega enne järeldust',
-          'Check the calendar before drawing a conclusion'
-        )
-      : t('Vaata viimase nädala näitajaid', 'Review the latest week’s measures'),
-    evidence: review
-      ? t('Pikim kalendrikirje: ', 'Longest calendar entry: ') +
-        Math.floor(review.longestMinutes / 60) +
-        ' h ' +
-        Math.round(review.longestMinutes % 60) +
-        ' min.'
-      : t('Võrdle viimast nädalat eelmisega.', 'Compare the latest week with the previous week.'),
-    meaning: t(
-      'Kalender näitab planeeritud aega, mitte tegelikku osalemist.',
-      'Calendar data shows scheduled time, not actual attendance.'
-    ),
-    action:
-      selected.nextAction ||
-      t('Kontrolli enne otsust andmeallikaid.', 'Check the data sources before deciding.'),
-  };
+  // The backend owns validation. Do not surface legacy operational instructions
+  // if the old backend is still serving during a deployment.
+  const decision =
+    selected.decision && !['calendar_check', 'verify_coverage'].includes(selected.decision.kind)
+      ? selected.decision
+      : {
+          kind: 'limited',
+          headline: t('Vaata viimase nädala näitajaid', 'Review the latest week’s measures'),
+          evidence: t(
+            'Allpool on viimase nädala näitajad ja nelja nädala vaade.',
+            'See the latest measures and four-week trends below.'
+          ),
+          meaning: t(
+            'Kui andmeid pole piisavalt, jääb näitaja kuvamata.',
+            'A measure is left blank if there is not enough data.'
+          ),
+          action: t(
+            'Vaata, mis on järgmiseks nädalaks muutunud.',
+            'See what has changed in the next report.'
+          ),
+        };
   const pageLink = '/app/latest-brief?report=' + report.id + '&group=' + selected.key;
-  const needsCheck = decision.kind === 'calendar_check' || decision.kind === 'verify_coverage';
-  const reviewLink =
-    decision.kind === 'calendar_check' ? '#data-check' : '/app/signal-coverage#source-status';
   const actionLink = '/app/actions#start';
   return (
     <AppShell
@@ -205,6 +201,32 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
               'Superadmin preview. This shows organisation-level results. It does not confirm what an individual team manager can see.'
             )}
           </p>
+        )}
+        {supportPreview && calendarDiagnostics?.periods?.some((week) => week.entryCount > 0) && (
+          <details className="wp28-notice">
+            <summary>
+              {t(
+                'Automaatne andmekontroll · kogu organisatsioon',
+                'Automatic data checks · whole organisation'
+              )}
+            </summary>
+            <p>
+              {t(
+                'Kuvatakse automaatselt arvestusest välja jäetud pikki kalendrikirjeid. Seda vaadet kliendile ei kuvata.',
+                'Long calendar entries were excluded automatically. This section is not shown to clients.'
+              )}
+            </p>
+            <ul>
+              {calendarDiagnostics.periods
+                .filter((week) => week.entryCount > 0)
+                .map((week) => (
+                  <li key={week.start}>
+                    {date(week.start)} – {until(week.end)}: {week.entryCount}{' '}
+                    {t('kirjet', 'entries')}
+                  </li>
+                ))}
+            </ul>
+          </details>
         )}
         <div className="wp28-controls">
           <label>
@@ -247,10 +269,7 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
             {until(report.periodEnd)}
           </p>
         </header>
-        <section
-          className={'wp28-decision' + (needsCheck ? ' wp28-decision-check' : '')}
-          aria-labelledby="wp28-decision-heading"
-        >
+        <section className="wp28-decision" aria-labelledby="wp28-decision-heading">
           <h2 id="wp28-decision-heading">{decision.headline}</h2>
           <dl>
             <div>
@@ -267,18 +286,8 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
             </div>
           </dl>
           <div className="wp28-decision-links">
-            {needsCheck ? (
-              decision.kind === 'calendar_check' ? (
-                <a href={reviewLink}>{t('Vaata, mida kontrollida', 'See what to check')}</a>
-              ) : (
-                <Link to={reviewLink}>{t('Kontrolli andmeallikaid', 'Check data sources')}</Link>
-              )
-            ) : decision.kind !== 'stable' && decision.kind !== 'watch' ? (
+            {!['stable', 'watch', 'limited'].includes(decision.kind) && (
               <Link to={actionLink}>{t('Pane järgmine samm kirja', 'Record the next step')}</Link>
-            ) : (
-              <Link to="/app/actions#reviews">
-                {t('Vaata pooleliolevaid tegevusi', 'See actions in progress')}
-              </Link>
             )}
             {overview && (
               <Link to={pageLink}>
@@ -287,20 +296,6 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
             )}
           </div>
         </section>
-        {review && (
-          <details className="wp28-notice" id="data-check" open>
-            <summary>{labels.flag}</summary>
-            <p>
-              {t(
-                'Outlookis vaata ebatavaliselt pikki kirjeid: kas tegu oli koosoleku, mitmepäevase sündmuse või kalendribroneeringuga?',
-                'In Outlook, check unusually long entries: was it a meeting, a multiday event, or a calendar reservation?'
-              )}
-            </p>
-            <Link to="/app/signal-coverage#source-status">
-              {t('Vaata andmeallikate seisu', 'Check source status')}
-            </Link>
-          </details>
-        )}
         {!overview && (
           <nav className="wp28-filters" aria-label={t('Mõõdikute valik', 'Choose metrics')}>
             {tabs.map(([key, Icon, label]) => (
@@ -326,6 +321,7 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
             <span>{t('4 nädala ajalugu', 'Four-week history')}</span>
           </div>
           {metrics.map((metric) => {
+            const withheld = metric.status === 'review' || metric.points.at(-1)?.flagged === true;
             const [labelEt, labelEn, helpEt, helpEn] = names[metric.key];
             const label = t(labelEt, labelEn);
             return (
@@ -338,14 +334,14 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
                       {t('Mida see tähendab?', 'What does this mean?')}
                     </summary>
                     <p>{t(helpEt, helpEn)}</p>
-                    {metric.contributors != null && (
+                    {!withheld && metric.contributors != null && (
                       <p>
                         {t('Andmed olemas', 'Data available')}: {metric.contributors}/
                         {metric.population}
                         {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
                       </p>
                     )}
-                    {metric.meetingBreakdown && (
+                    {!withheld && metric.meetingBreakdown && (
                       <p>
                         {t('Viimase nädala kalendriajast', 'Scheduled time last week')}:{' '}
                         {fmt(metric.meetingBreakdown.recurring, 'h')}{' '}
@@ -356,29 +352,26 @@ export function WorkPatternBrief28({ report, history, overview = false, supportP
                     )}
                   </details>
                 </div>
-                <div className={'wp28-value' + (metric.status === 'review' ? ' wp28-review' : '')}>
-                  <strong>{fmt(metric.current, metric.unit)}</strong>
-                  {metric.previous != null && (
+                <div className="wp28-value">
+                  <strong>{fmt(withheld ? null : metric.current, metric.unit)}</strong>
+                  {!withheld && metric.previous != null && (
                     <span>
                       {t('Eelmisel nädalal', 'Prior week')}: {fmt(metric.previous, metric.unit)}
                     </span>
                   )}
                   {status(metric) && <span>{status(metric)}</span>}
-                  {metric.baseline != null && (
+                  {!withheld && metric.baseline != null && (
                     <span>
                       {t('Oma võrdlus', 'Own baseline')}: {fmt(metric.baseline, metric.unit)}
                     </span>
                   )}
                 </div>
-                <Chart metric={metric} date={date} format={fmt} title={label} labels={labels} />
+                <Chart metric={metric} date={date} format={fmt} title={label} />
               </article>
             );
           })}
         </section>
         <div className="wp28-footer">
-          <Link to="/app/latest-brief?view=legacy">
-            {t('Vaata senist aruannet', 'View the previous report layout')}
-          </Link>
           <Link to={'/app/latest-brief?report=' + report.id + '&format=email'}>
             <Mail size={14} aria-hidden />
             {t('E-kirja eelvaade', 'Email preview')}

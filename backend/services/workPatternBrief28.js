@@ -3,6 +3,7 @@ import { describeWorkPatternDecision } from './workPatternDecision.js';
 import mongoose from 'mongoose';
 import Organization from '../models/organizationModel.js';
 import WorkEvent from '../models/workEvent.js';
+import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
 import SavedBrief from '../models/workPatternBrief28.js';
 import { workloadRoster } from './pilotWorkloadService.js';
 import { computeMeetingMetrics, isOutsideWorkingHours } from './integrationMetricsService.js';
@@ -19,23 +20,48 @@ const SOURCE_NAMES = {
 };
 const ROW_CAP = 100000;
 const MINUTE = 60000;
+export const MAX_CALENDAR_ENTRY_MINUTES = 480;
+const CALENDAR_REVISION = 2;
 const id = (v) => String(v || '');
 const round = (n) => Math.round(n * 10) / 10;
 const mean = (numbers) => round(numbers.reduce((sum, n) => sum + n, 0) / numbers.length);
-const key = (event) =>
-  id(
-    event.metadata?.meetingInstanceIdHash ||
-      event.metadata?.meetingIdHash ||
-      id(event.externalId).replace(/-[a-f0-9]{24}$/i, '') ||
-      event._id
-  );
+const intervalMinutes = (m) => {
+  const minutes = (+new Date(m?.endTime) - +new Date(m?.startTime)) / MINUTE;
+  return m?.startTime && m?.endTime && Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+};
 const duration = (m) => {
   const n = Number(m?.durationMinutes);
-  if (Number.isFinite(n) && n > 0) return n;
-  return m?.startTime && m?.endTime
-    ? Math.max(0, (+new Date(m.endTime) - +new Date(m.startTime)) / MINUTE)
-    : 0;
+  return Number.isFinite(n) && n > 0 ? n : intervalMinutes(m);
 };
+const occurrence = (event) => {
+  const m = event.metadata || {};
+  const providerKey =
+    m.meetingInstanceIdHash ||
+    id(event.externalId).replace(/-[a-f0-9]{24}$/i, '') ||
+    (m.meetingIdHash && id(m.meetingIdHash) + ':' + +new Date(m.startTime || event.timestamp)) ||
+    event._id;
+  // Never correlate unrelated provider IDs, even if they look alike.
+  return event.source + ':' + id(providerKey);
+};
+
+function filterCalendarEvents(eligible) {
+  const oversized = new Set();
+  let maximumMinutes = 0;
+  for (const event of eligible) {
+    // When the provider duration and recorded timestamps differ, neither can
+    // be used to sneak an over-long occurrence into the meeting/gap totals.
+    const minutes = Math.max(duration(event.metadata), intervalMinutes(event.metadata));
+    if (minutes > MAX_CALENDAR_ENTRY_MINUTES) {
+      oversized.add(occurrence(event));
+      maximumMinutes = Math.max(maximumMinutes, minutes);
+    }
+  }
+  return {
+    meetings: eligible.filter((event) => !oversized.has(occurrence(event))),
+    exclusion: oversized.size ? { entryCount: oversized.size, maximumMinutes } : null,
+  };
+}
+
 const isMeeting = (event) => {
   const m = event.metadata || {};
   return (
@@ -54,10 +80,6 @@ const contributorIds = (events) => [...new Set(events.map((e) => id(e.actorUserI
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const ACTION_TEXT = {
-  calendar_check: [
-    'Personalijuht kontrollib pikki kalendrikirjeid enne töökorralduse muutmist.',
-    'HR should check long calendar entries before changing how teams work.',
-  ],
   meeting_hours: [
     'Vaadake tiimijuhiga üle kasvanud koosolekuaeg. Valige üks korduv koosolek, mida lühendada, ja vaadake tulemus nädala pärast üle.',
     'Review the rise in meeting time with the team lead. Pick one recurring meeting to shorten and check again in a week.',
@@ -111,16 +133,10 @@ export function buildRollingWorkPatternSeries({
   const eligible = events.filter((event) => memberIds.has(id(event.actorUserId)));
   const samples = weeks.map(({ start, end }) => {
     const rows = eligible.filter((e) => +e.timestamp >= +start && +e.timestamp < +end);
-    const meetings = rows.filter(isMeeting);
+    const { meetings, exclusion } = filterCalendarEvents(rows.filter(isMeeting));
     const messages = rows.filter((e) => e.eventType === 'message' && CHAT.includes(e.source));
     const calendarPeople = contributorIds(meetings);
     const messagingPeople = contributorIds(messages);
-    const longEntries = new Map();
-    for (const event of meetings) {
-      const minutes = duration(event.metadata);
-      if (minutes > 480)
-        longEntries.set(key(event), Math.max(longEntries.get(key(event)) || 0, minutes));
-    }
     const calendarObserved = calendarPeople.length >= minimum;
     const messagingObserved = messagingPeople.length >= minimum;
     // The existing measurement helper only applies a lower bound. Passing the
@@ -132,7 +148,6 @@ export function buildRollingWorkPatternSeries({
       sources: sourceLabels(evidence),
       flagged,
     });
-    const calendarFlag = calendarObserved && longEntries.size > 0;
     // Both sides must independently have enough contributors. Don't let a
     // total and a published single-sided breakdown expose a small component.
     const recurringActors = contributorIds(
@@ -140,26 +155,21 @@ export function buildRollingWorkPatternSeries({
     );
     const otherActors = contributorIds(meetings.filter((e) => e.metadata?.isRecurring !== true));
     const showBreakdown =
-      calendar &&
-      !calendarFlag &&
-      recurringActors.length >= minimum &&
-      otherActors.length >= minimum;
+      calendar && recurringActors.length >= minimum && otherActors.length >= minimum;
     return {
       start,
       end,
       meeting_hours: sample(
         calendar ? calendar.meetingParticipantHours7d / calendarPeople.length : null,
         calendarPeople,
-        meetings,
-        calendarFlag
+        meetings
       ),
       focus_time: sample(
         Number.isFinite(calendar?.focusTimeAvailabilityHours)
           ? calendar.focusTimeAvailabilityHours / calendarPeople.length
           : null,
         calendarPeople,
-        meetings,
-        calendarFlag
+        meetings
       ),
       after_hours: sample(
         messagingObserved
@@ -178,8 +188,7 @@ export function buildRollingWorkPatternSeries({
             ),
           }
         : null,
-      longestMinutes: calendarFlag ? Math.max(...longEntries.values()) : null,
-      longEntries: calendarFlag ? longEntries.size : 0,
+      exclusion,
     };
   });
 
@@ -193,8 +202,6 @@ export function buildRollingWorkPatternSeries({
       !point.flagged &&
       same(point.actors, current.actors) &&
       same(point.sources, current.sources);
-    // A suspect newest point can still be shown against an independent, clean
-    // reference, but no change statement is inferred from that suspect point.
     const history = samples.slice(0, -1).filter((row) => comparable(row[name]));
     return {
       key: name,
@@ -225,6 +232,8 @@ export function buildRollingWorkPatternSeries({
         flagged: row[name].flagged,
         continuous:
           i > 0 &&
+          row[name].value != null &&
+          shown[i - 1][name].value != null &&
           !row[name].flagged &&
           !shown[i - 1][name].flagged &&
           same(row[name].actors, shown[i - 1][name].actors) &&
@@ -249,10 +258,12 @@ export function buildRollingWorkPatternSeries({
           : 'verify_coverage';
   return {
     metrics,
-    nextStep: last.longEntries ? 'calendar_check' : issue,
-    calendarReview: last.longEntries
-      ? { entryCount: last.longEntries, longestMinutes: last.longestMinutes }
-      : null,
+    nextStep: issue,
+    calendarReview: null,
+    calendarQuality: { status: 'filtered' },
+    internalCalendarExclusions: samples
+      .filter((row) => row.exclusion)
+      .map(({ start, end, exclusion }) => ({ start, end, ...exclusion })),
   };
 }
 
@@ -299,17 +310,24 @@ async function generatePayload(org, reference) {
     .maxTimeMS(15000)
     .lean();
   if (events.length > ROW_CAP) throw new Error('Rolling work-pattern report source limit exceeded');
-  const aggregate = (kind, members) => ({
-    key: kind,
-    ...buildRollingWorkPatternSeries({
+  let calendarExclusions;
+  const aggregate = (kind, members) => {
+    const { internalCalendarExclusions, ...series } = buildRollingWorkPatternSeries({
       weeks,
       events,
       memberIds: new Set(members),
       population: members.length,
       schedule,
       minimum,
-    }),
-  });
+    });
+    if (kind === 'organisation') {
+      calendarExclusions = {
+        thresholdMinutes: MAX_CALENDAR_ENTRY_MINUTES,
+        periods: internalCalendarExclusions.filter((item) => +item.start >= +weeks.at(-4).start),
+      };
+    }
+    return { key: kind, ...series };
+  };
   const allIds = people.map((u) => id(u._id));
   // Do not publish a leadership group next to a company total if the remaining
   // group cannot meet the floor. No identifiers leave the aggregation.
@@ -343,9 +361,7 @@ async function generatePayload(org, reference) {
       return visibleMetric;
     });
     if (leadership.metrics.some((metric) => metric.current != null)) {
-      if (leadership.metrics[0].current == null) leadership.calendarReview = null;
       if (
-        (leadership.nextStep === 'calendar_check' && !leadership.calendarReview) ||
         leadership.metrics.some(
           (metric) => metric.key === leadership.nextStep && metric.current == null
         )
@@ -359,35 +375,209 @@ async function generatePayload(org, reference) {
   for (const group of groups)
     group.nextAction = ACTION_TEXT[group.nextStep][locale === 'et' ? 0 : 1];
   return {
-    orgName: org.name,
-    timezone: schedule.timezone,
-    locale,
-    periodStart: weeks.at(-4).start,
-    periodEnd: weeks.at(-1).end,
-    latestWeekStart: weeks.at(-1).start,
-    groups,
+    payload: {
+      orgName: org.name,
+      timezone: schedule.timezone,
+      locale,
+      periodStart: weeks.at(-4).start,
+      periodEnd: weeks.at(-1).end,
+      latestWeekStart: weeks.at(-1).start,
+      groups,
+    },
+    calendarExclusions,
   };
 }
 
-const serialize = (record) => {
-  if (!record) return null;
-  const { groups, locale } = record.payload;
+const calendarMetric = (metric) => metric.key === 'meeting_hours' || metric.key === 'focus_time';
+const calendarSuspect = (group) =>
+  Boolean(group.calendarReview) ||
+  (group.metrics || []).some(
+    (metric) =>
+      calendarMetric(metric) &&
+      (metric.status === 'review' || (metric.points || []).some((point) => point.flagged))
+  );
+
+export function sanitizeLegacyCalendarPayload(payload) {
   return {
-    ...record.payload,
+    ...payload,
+    groups: (payload.groups || []).map((group) => {
+      if (!calendarSuspect(group)) return group;
+      const metrics = (group.metrics || []).map((metric) => {
+        if (!calendarMetric(metric)) return metric;
+        const oldPoints = metric.points || [];
+        const latestSuspect =
+          oldPoints.at(-1)?.flagged || metric.status === 'review' || Boolean(group.calendarReview);
+        const previousSuspect = oldPoints.at(-2)?.flagged;
+        const points = oldPoints.map((point, index) => {
+          const remove =
+            Boolean(point.flagged) || (index === oldPoints.length - 1 && latestSuspect);
+          return {
+            ...point,
+            value: remove ? null : point.value,
+            flagged: false,
+            continuous: !remove && !oldPoints[index - 1]?.flagged && Boolean(point.continuous),
+          };
+        });
+        if (latestSuspect) {
+          const { meetingBreakdown: _hiddenBreakdown, ...visibleMetric } = metric;
+          return {
+            ...visibleMetric,
+            current: null,
+            previous: null,
+            baseline: null,
+            contributors: null,
+            sources: [],
+            status: 'unavailable',
+            points,
+          };
+        }
+        return previousSuspect
+          ? { ...metric, previous: null, status: 'different_coverage', points }
+          : { ...metric, points };
+      });
+      return {
+        ...group,
+        metrics,
+        calendarReview: null,
+        calendarQuality: { status: 'historical_unverified' },
+        nextStep: undefined,
+        nextAction: undefined,
+      };
+    }),
+  };
+}
+
+const exactDate = (left, right) =>
+  left != null &&
+  right != null &&
+  Number.isFinite(+new Date(left)) &&
+  +new Date(left) === +new Date(right);
+
+function sameSavedPeriod(record, other) {
+  const prior = record.payload;
+  return (
+    prior.timezone === other.timezone &&
+    exactDate(prior.periodStart, other.periodStart) &&
+    exactDate(prior.latestWeekStart, other.latestWeekStart) &&
+    exactDate(prior.periodEnd, other.periodEnd) &&
+    exactDate(record.periodEnd, other.periodEnd)
+  );
+}
+
+async function hasDispatch(orgId, record, periodStart) {
+  return Boolean(
+    await WeeklyBriefDispatch.exists({
+      orgId,
+      $or: [
+        { workPatternBriefId: record._id },
+        {
+          _id: 'weekly:' + id(orgId) + ':' + periodStart.toISOString(),
+          // Legacy completed delivery without a rolling report ID cannot
+          // have advertised this specific link. An in-progress/ambiguous
+          // lock or a lock naming any report still blocks replacement.
+          $or: [{ status: { $ne: 'sent' } }, { workPatternBriefId: { $ne: null } }],
+        },
+      ],
+    })
+  );
+}
+
+async function refreshCurrentUnsent(org, record, now) {
+  const zone = org.settings?.timezone || 'UTC';
+  const { periodStart, periodEnd } = completedReportingWeek(now, zone);
+  if (!exactDate(record.periodEnd, periodEnd)) return null;
+  const weeks = rollingReportingWeeks(periodEnd, zone, 4);
+  if (
+    !sameSavedPeriod(record, {
+      timezone: zone,
+      periodStart: weeks[0].start,
+      latestWeekStart: periodStart,
+      periodEnd,
+    })
+  )
+    return null;
+  if (await hasDispatch(org._id, record, periodStart)) return null;
+
+  // This is the current, not-yet-dispatched report only. The original source
+  // document and exact date boundaries survive; a new cohort is never applied
+  // to a historical or dispatched dated report.
+  const corrected = await generatePayload(org, periodEnd);
+  if (!sameSavedPeriod(record, corrected.payload)) return null;
+  if (await hasDispatch(org._id, record, periodStart)) return null;
+  return corrected;
+}
+
+const visibleProjection = (record) =>
+  record.calendarRevision >= CALENDAR_REVISION
+    ? record
+    : record.projection?.revision >= CALENDAR_REVISION
+      ? record.projection
+      : null;
+
+const serialize = (record, projection, { includeCalendarDiagnostics = false } = {}) => {
+  if (!record) return null;
+  const payload = (projection || record).payload;
+  const { groups = [], locale } = payload;
+  return {
+    ...payload,
     id: id(record._id),
     groups: groups.map((group) => ({
       ...group,
       decision: describeWorkPatternDecision(group, locale),
     })),
+    ...(includeCalendarDiagnostics && projection?.calendarExclusions
+      ? { calendarExclusions: projection.calendarExclusions }
+      : {}),
   };
 };
 
-export async function getSavedRollingBrief(org, reportId = null) {
-  const filter = { orgId: org._id, ...(reportId ? { _id: reportId } : {}) };
-  return serialize(await SavedBrief.findOne(filter).sort({ periodEnd: -1 }).lean());
+async function readBrief(org, record, options = {}) {
+  if (!record) return null;
+  const ready = visibleProjection(record);
+  if (ready) return serialize(record, ready, options);
+  if (!(record.payload.groups || []).some(calendarSuspect)) return serialize(record, null, options);
+  let fixed;
+  try {
+    fixed = await refreshCurrentUnsent(org, record, options.now || new Date());
+  } catch (error) {
+    // Serve safe historical values when the current build cannot be verified.
+    // Leave retriable failures unpinned; a later load can use verified evidence.
+    console.warn('[WorkPatternBrief28] Cannot validate current unsent correction:', error.message);
+    return serialize(record, { payload: sanitizeLegacyCalendarPayload(record.payload) }, options);
+  }
+  const projection = {
+    revision: CALENDAR_REVISION,
+    ...(fixed || { payload: sanitizeLegacyCalendarPayload(record.payload) }),
+  };
+  const filter = { _id: record._id, orgId: org._id, periodEnd: record.periodEnd };
+  const winner = await SavedBrief.findOneAndUpdate(
+    {
+      ...filter,
+      $or: [
+        { 'projection.revision': { $exists: false } },
+        { 'projection.revision': { $lt: CALENDAR_REVISION } },
+      ],
+    },
+    { $set: { projection } },
+    { returnDocument: 'after', timestamps: false }
+  ).lean();
+  if (winner) return serialize(winner, visibleProjection(winner), options);
+  const existing = await SavedBrief.findOne(filter).lean();
+  return existing
+    ? serialize(
+        existing,
+        visibleProjection(existing) || { payload: sanitizeLegacyCalendarPayload(existing.payload) },
+        options
+      )
+    : null;
 }
 
-export async function saveRollingBrief(org, reference = new Date()) {
+export async function getSavedRollingBrief(org, reportId = null, options = {}) {
+  const filter = { orgId: org._id, ...(reportId ? { _id: reportId } : {}) };
+  return readBrief(org, await SavedBrief.findOne(filter).sort({ periodEnd: -1 }).lean(), options);
+}
+
+export async function saveRollingBrief(org, reference = new Date(), options = {}) {
   const [week] = rollingReportingWeeks(reference, org.settings?.timezone || 'UTC', 1);
   const stableId = new mongoose.Types.ObjectId(
     createHash('sha256')
@@ -396,31 +586,36 @@ export async function saveRollingBrief(org, reference = new Date()) {
       .slice(0, 24)
   );
   const query = { _id: stableId, orgId: org._id, periodEnd: week.end };
-  const existing = await SavedBrief.findOne(query).lean();
-  if (existing) return serialize(existing);
-  const payload = await generatePayload(org, reference);
+  const existing = await SavedBrief.findOne({ orgId: org._id, periodEnd: week.end }).lean();
+  if (existing) return readBrief(org, existing, options);
+  const generated = await generatePayload(org, reference);
   try {
-    return serialize(
+    return readBrief(
+      org,
       await SavedBrief.findOneAndUpdate(
         query,
-        { $setOnInsert: { ...query, payload } },
-        { new: true, upsert: true, setDefaultsOnInsert: true, timestamps: false }
-      ).lean()
+        { $setOnInsert: { ...query, ...generated, calendarRevision: CALENDAR_REVISION } },
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, timestamps: false }
+      ).lean(),
+      options
     );
   } catch (error) {
+    // Earlier deployments may have used a different ID but the same period.
+    // Preserve that saved report/link instead of losing it to a unique-index race.
     if (error.code !== 11000) throw error;
-    const winner = await SavedBrief.findOne(query).lean();
+    const winner = await SavedBrief.findOne({ orgId: org._id, periodEnd: week.end }).lean();
     if (!winner) throw error;
-    return serialize(winner);
+    return readBrief(org, winner, options);
   }
 }
 
-export async function getLatestRollingBrief(org) {
-  const existing = await getSavedRollingBrief(org);
+export async function getLatestRollingBrief(org, options = {}) {
+  const existing = await getSavedRollingBrief(org, null, options);
   if (existing) return existing;
   return saveRollingBrief(
     org,
-    completedReportingWeek(new Date(), org.settings?.timezone || 'UTC').periodEnd
+    completedReportingWeek(options.now || new Date(), org.settings?.timezone || 'UTC').periodEnd,
+    options
   );
 }
 

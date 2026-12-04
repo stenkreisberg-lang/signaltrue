@@ -1,4 +1,7 @@
-import { describeWorkPatternDecision } from '../services/workPatternDecision.js';
+import {
+  clientWorkPatternReport,
+  describeWorkPatternDecision,
+} from '../services/workPatternDecision.js';
 import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 
 const meeting = {
@@ -26,16 +29,34 @@ const report = (group) => ({
   groups: [group],
 });
 
-test('suspect calendar time yields a source check, not a calendar change', () => {
-  const group = { metrics: [meeting], calendarReview: { longestMinutes: 1635, entryCount: 1 } };
+test('a flagged older report never publishes unsafe values or a client data-check task', () => {
+  const flagged = {
+    ...meeting,
+    status: 'review',
+    points: meeting.points.map((point, i) => ({ ...point, flagged: i > 0 })),
+  };
+  const group = { metrics: [flagged], calendarReview: { longestMinutes: 1635, entryCount: 1 } };
   const decision = describeWorkPatternDecision(group, 'et');
-  expect(decision.kind).toBe('calendar_check');
-  expect(decision.evidence).toContain('27 h 15 min');
-  expect(decision.evidence).not.toContain('42,7');
-  expect(decision.action).not.toContain('lühendada');
-  const { html } = renderWorkPatternBrief28Email(report(group));
-  expect(html).toContain(decision.headline);
-  expect(html.indexOf(decision.action)).toBeLessThan(html.indexOf('Mõõdik'));
+  expect(decision.kind).toBe('calendar_check'); // internal interpretation only
+  const saved = report(group);
+  const published = clientWorkPatternReport(saved);
+  expect(published.groups[0].calendarReview).toBeUndefined();
+  expect(published.groups[0].metrics[0]).toMatchObject({
+    current: null,
+    previous: null,
+    points: [
+      expect.objectContaining({ value: 42.7 }),
+      ...Array.from({ length: 3 }, () => expect.objectContaining({ value: null })),
+    ],
+  });
+  const { html } = renderWorkPatternBrief28Email(
+    report({
+      ...group,
+      metrics: [{ ...flagged, points: flagged.points.map((p) => ({ ...p, flagged: true })) }],
+    })
+  );
+  expect(html).not.toMatch(/42,7|27 h 15 min|Vajab andmekontrolli|kontrollib Outlookis/);
+  expect(html).toContain('Nädalaid ei saa veel võrrelda');
   expect(html).toContain('/app/latest-brief?report=0123456789abcdef01234567');
 });
 test('incomplete coverage never invents a direction or treats missing data as zero', () => {

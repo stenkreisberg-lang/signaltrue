@@ -3,7 +3,6 @@ import api from '../../utils/api';
 
 const METRICS = ['meetingHours', 'messages'];
 const QUALITY = {
-  review: ['Calendar data needs checking', 'Kalendriandmed vajavad kontrolli'],
   different_coverage: [
     'Different people or sources across weeks',
     'Nädalate inimesed või allikad erinevad',
@@ -12,14 +11,163 @@ const QUALITY = {
   unavailable: ['Not enough data', 'Andmeid pole piisavalt'],
 };
 
+const SERIES_STYLES = [
+  { color: '#0f766e', symbol: '●' },
+  { color: '#3730a3', symbol: '◆' },
+];
+
+// On a rolling deploy the previous API may still mark quarantined bins as review.
+const plottedValue = (week, group, metric) => {
+  const value = week?.groups?.[group]?.[metric];
+  return week?.comparisons?.[group]?.[metric] !== 'review' && Number.isFinite(value) ? value : null;
+};
+
+function WorkloadTrend({ weeks, groupKeys, groups, metric, label, date, format, t, executive }) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const series = groupKeys.map((group, i) => ({
+    ...SERIES_STYLES[i],
+    group,
+    points: weeks.map((week) => plottedValue(week, group, metric)),
+  }));
+  const samples = series.flatMap(({ points }) => points).filter(Number.isFinite);
+  const x = (index) => 57 + (index * 286) / Math.max(weeks.length - 1, 1);
+  const maximum = Math.max(1, ...samples);
+  const magnitude = 10 ** Math.floor(Math.log10(maximum));
+  const top =
+    ([1, 2, 5, 10].find((candidate) => candidate * magnitude >= maximum) || 10) * magnitude;
+  const y = (value) => 128 - (value / top) * 102;
+  const unit = metric === 'meetingHours' ? ' h' : '';
+  return (
+    <figure
+      className="min-w-0 rounded-lg border border-slate-200 bg-white p-3"
+      aria-labelledby={titleId}
+    >
+      <h4 id={titleId} className="font-bold">
+        {label}
+      </h4>
+      <p className="mt-1 text-sm text-slate-600">
+        {executive
+          ? t('Group averages per person with data.', 'Rühma keskmine kasutaja kohta.')
+          : t(
+              'Team average per person with data; own results are your totals.',
+              'Tiimi keskmine kasutaja kohta; sinu näitajad on sinu koguarvud.'
+            )}
+      </p>
+      <ul className="my-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        {series.map(({ group, color, symbol }) => (
+          <li key={group}>
+            <span aria-hidden="true" style={{ color }}>
+              {symbol}
+            </span>{' '}
+            {groups[group]}
+          </li>
+        ))}
+      </ul>
+      {samples.length > 0 ? (
+        <svg
+          className="block h-auto w-full"
+          viewBox="0 0 384 160"
+          role="img"
+          aria-labelledby={titleId}
+          aria-describedby={descriptionId}
+        >
+          <desc id={descriptionId}>
+            {t(
+              'Exact weekly values are available in the table below.',
+              'Täpsed nädalate väärtused on allolevas tabelis.'
+            )}
+          </desc>
+          {[0, top / 2, top].map((tick) => (
+            <g key={tick}>
+              <line x1="44" x2="351" y1={y(tick)} y2={y(tick)} stroke="#e2e8f0" />
+              <text x="40" y={y(tick) + 4} textAnchor="end" fill="#334155" fontSize="11">
+                {format(tick)}
+                {unit}
+              </text>
+            </g>
+          ))}
+          {weeks.map((week, i) => (
+            <text
+              key={week.start}
+              x={x(i)}
+              y="151"
+              textAnchor="middle"
+              fill="#334155"
+              fontSize="12"
+            >
+              {date(week.start, false)}
+            </text>
+          ))}
+          {series.map(({ group, color, points }, seriesIndex) => (
+            <g key={group} data-series={group}>
+              {points.slice(1).map((current, pair) => {
+                const previous = points[pair];
+                if (!Number.isFinite(previous) || !Number.isFinite(current)) return null;
+                const end = pair + 1;
+                return (
+                  <line
+                    key={weeks[end].start}
+                    data-connection
+                    x1={x(pair)}
+                    y1={y(previous)}
+                    x2={x(end)}
+                    y2={y(current)}
+                    stroke={color}
+                    strokeWidth="2.5"
+                    strokeDasharray={
+                      weeks[end].comparisons?.[group]?.[metric] === 'comparable' ? undefined : '5 4'
+                    }
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })}
+              {points.map((value, i) => {
+                if (!Number.isFinite(value)) return null;
+                const pointTitle =
+                  groups[group] + ' · ' + date(weeks[i].start, false) + ': ' + format(value) + unit;
+                return seriesIndex === 0 ? (
+                  <circle
+                    key={weeks[i].start}
+                    data-point
+                    cx={x(i)}
+                    cy={y(value)}
+                    r="4.3"
+                    fill={color}
+                  >
+                    <title>{pointTitle}</title>
+                  </circle>
+                ) : (
+                  <path
+                    key={weeks[i].start}
+                    data-point
+                    d={`M${x(i)} ${y(value) - 5.2} l 5.2 5.2 -5.2 5.2 -5.2 -5.2 z`}
+                    fill="white"
+                    stroke={color}
+                    strokeWidth="2"
+                  >
+                    <title>{pointTitle}</title>
+                  </path>
+                );
+              })}
+            </g>
+          ))}
+        </svg>
+      ) : (
+        <p className="border-t border-slate-200 pt-3 text-sm text-slate-600">
+          {t('Not enough data to show a trend.', 'Trendi näitamiseks pole piisavalt andmeid.')}
+        </p>
+      )}
+    </figure>
+  );
+}
+
 function mainFinding(results, groups) {
   const latest = results.weeks?.at(-1);
   const previous = results.weeks?.at(-2);
   if (!latest || !previous) return { kind: 'verify' };
   const quality = (key, metric) => latest.comparisons?.[key]?.[metric];
   const delta = (key, metric) => latest.groups?.[key]?.[metric] - previous.groups?.[key]?.[metric];
-  const suspect = groups.find((group) => quality(group, 'meetingHours') === 'review');
-  if (suspect) return { kind: 'review', group: suspect };
   const comparable = groups.flatMap((group) =>
     METRICS.filter((metric) => quality(group, metric) === 'comparable').map((metric) => ({
       group,
@@ -110,26 +258,6 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
 
   const findingText = () => {
     const { kind, group, delta, previous, latest } = finding;
-    if (kind === 'review')
-      return {
-        title: t(
-          'Check the calendar data before changing meetings',
-          'Enne koosolekute muutmist kontrolli kalendriandmeid'
-        ),
-        meaning: t(
-          'A long calendar entry makes the meeting-time comparison uncertain.',
-          'Pikk kalendrikirje võib koosolekuaja võrdlust moonutada.'
-        ),
-        action: executive
-          ? t(
-              'Ask HR to verify the entry before making a decision about workload.',
-              'Palu personalijuhil kirje üle kontrollida, enne kui teed töökoormust puudutava otsuse.'
-            )
-          : t(
-              'Ask HR to check the entry. Review recurring meetings only if the change remains after that check.',
-              'Palu personalijuhil kirje üle kontrollida. Vaata korduvad koosolekud üle siis, kui muutus jääb pärast kontrolli alles.'
-            ),
-      };
     if (kind === 'meetings')
       return {
         title:
@@ -206,15 +334,15 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
         'Andmeid võib olla liiga vähe või võivad nädalate inimesed või allikad erineda.'
       ),
       action: t(
-        'If data is missing when you expect it, ask HR to check coverage before drawing conclusions.',
-        'Kui oodatud andmed puuduvad, palu personalijuhil enne järelduste tegemist andmekatvust kontrollida.'
+        'Hold off on conclusions about the change. The four-week view shows which weeks have figures.',
+        'Ära tee muutuse kohta veel järeldust. Nelja nädala vaates näed, milliste nädalate kohta on arvud olemas.'
       ),
     };
   };
 
+  const weeks = results?.weeks || [];
+  const groupKeys = executive ? ['company', 'managers'] : [teamGroup, 'personal'];
   const workloadCard = (key) => {
-    const figures = results[key];
-    const weeks = results.weeks || [];
     const latest = weeks.at(-1);
     const personal = key === 'personal';
     return (
@@ -222,7 +350,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
         <h3 className="font-bold">{groups[key]}</h3>
         <dl className="mt-3 grid gap-3 sm:grid-cols-2">
           {METRICS.map((metric) => {
-            const value = figures?.[metric];
+            const value = latest ? plottedValue(latest, key, metric) : results[key]?.[metric];
             const status = latest?.comparisons?.[key]?.[metric];
             return (
               <div key={metric}>
@@ -238,79 +366,12 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                   )}
                 </dd>
                 {Number.isFinite(value) && QUALITY[status] && (
-                  <dd
-                    className={
-                      status === 'review'
-                        ? 'text-sm font-semibold text-amber-900'
-                        : 'text-sm text-slate-600'
-                    }
-                  >
-                    {t(...QUALITY[status])}
-                  </dd>
+                  <dd className="text-sm text-slate-600">{t(...QUALITY[status])}</dd>
                 )}
               </div>
             );
           })}
         </dl>
-        {weeks.length > 1 && (
-          <div className="mt-4 border-t border-slate-200 pt-3">
-            <h4 className="text-sm font-semibold">
-              {t('Last four completed weeks', 'Viimased neli lõppenud nädalat')}
-            </h4>
-            <table className="mt-2 w-full table-fixed text-left text-sm">
-              <caption className="sr-only">
-                {groups[key]}: {t('weekly figures', 'nädalate näitajad')}
-              </caption>
-              <colgroup>
-                <col className="w-5/12" />
-                <col className="w-4/12" />
-                <col className="w-3/12" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col" className="pb-2 pr-1">
-                    {t('Week', 'Nädal')}
-                  </th>
-                  <th scope="col" className="pb-2 pr-1">
-                    {metricLabel('meetingHours', personal, true)}
-                  </th>
-                  <th scope="col" className="pb-2">
-                    {metricLabel('messages', personal, true)}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {weeks.map((week) => (
-                  <tr key={week.start} className="border-t border-slate-100">
-                    <th scope="row" className="py-2 pr-1 font-normal">
-                      {period(week.start, week.end, false)}
-                    </th>
-                    {METRICS.map((metric) => {
-                      const value = week.groups?.[key]?.[metric];
-                      const flagged = week.comparisons?.[key]?.[metric] === 'review';
-                      return (
-                        <td key={metric} className="py-2 pr-1">
-                          {Number.isFinite(value) ? (
-                            <>
-                              {format(value)}
-                              {metric === 'meetingHours' ? ' h' : ''}
-                              {flagged && <span aria-label={t(...QUALITY.review)}> *</span>}
-                            </>
-                          ) : (
-                            <span aria-label={noData}>—</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {weeks.some((week) => week.comparisons?.[key]?.meetingHours === 'review') && (
-              <p className="mt-1 text-xs text-amber-900">* {t(...QUALITY.review)}</p>
-            )}
-          </div>
-        )}
       </div>
     );
   };
@@ -359,13 +420,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
               </p>
             </div>
           )}
-          <div
-            className={
-              finding.kind === 'review'
-                ? 'rounded-lg border border-amber-200 bg-amber-50 p-4'
-                : 'rounded-lg border border-teal-200 bg-teal-50 p-4'
-            }
-          >
+          <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
             <p className="text-sm font-semibold">
               {finding.group
                 ? groups[finding.group]
@@ -399,18 +454,84 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
             </p>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
-            {executive ? (
-              <>
-                {workloadCard('company')}
-                {workloadCard('managers')}
-              </>
-            ) : (
-              <>
-                {workloadCard(teamGroup)}
-                {workloadCard('personal')}
-              </>
-            )}
+            {groupKeys.map((key) => (
+              <React.Fragment key={key}>{workloadCard(key)}</React.Fragment>
+            ))}
           </div>
+          {weeks.length > 1 && (
+            <div className="space-y-3">
+              <h3 className="font-bold">
+                {t('Last four completed weeks', 'Viimased neli lõppenud nädalat')}
+              </h3>
+              <div className="grid gap-3 xl:grid-cols-2">
+                {METRICS.map((metric) => (
+                  <WorkloadTrend
+                    key={metric}
+                    weeks={weeks}
+                    groupKeys={groupKeys}
+                    groups={groups}
+                    metric={metric}
+                    label={metricLabel(metric, false, true)}
+                    date={date}
+                    format={format}
+                    t={t}
+                    executive={executive}
+                  />
+                ))}
+              </div>
+              <p className="text-sm text-slate-600">
+                {t(
+                  'Solid line: comparable weeks. Dashed line: not directly comparable. A gap means there is no value to plot.',
+                  'Pidev joon: võrreldavad nädalad. Katkendjoon: nädalad pole otse võrreldavad. Lünk: väärtus puudub.'
+                )}
+              </p>
+              <details className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer font-semibold">
+                  {t('Exact weekly figures', 'Täpsed nädala arvud')}
+                </summary>
+                <div className="mt-2 grid gap-3 lg:grid-cols-2">
+                  {groupKeys.map((key) => (
+                    <table key={key} className="w-full table-fixed text-left text-sm">
+                      <caption className="mb-1 text-left font-semibold">{groups[key]}</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col" className="w-5/12 pb-2 pr-1">
+                            {t('Week', 'Nädal')}
+                          </th>
+                          {METRICS.map((metric) => (
+                            <th scope="col" key={metric} className="pb-2 pr-1">
+                              {metricLabel(metric, key === 'personal', true)}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {weeks.map((week) => (
+                          <tr key={week.start} className="border-t border-slate-100">
+                            <th scope="row" className="py-2 pr-1 font-normal">
+                              {period(week.start, week.end, false)}
+                            </th>
+                            {METRICS.map((metric) => {
+                              const value = plottedValue(week, key, metric);
+                              return (
+                                <td key={metric} className="py-2 pr-1">
+                                  {value == null ? (
+                                    <span aria-label={noData}>—</span>
+                                  ) : (
+                                    format(value) + (metric === 'meetingHours' ? ' h' : '')
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ))}
+                </div>
+              </details>
+            </div>
+          )}
           <p className="text-sm text-slate-600">
             {t(
               'Weeks use the current team roster. Missing or hidden data is not zero. Calendar entries show planned time, not hours worked or performance.',
