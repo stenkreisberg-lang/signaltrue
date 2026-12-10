@@ -1,6 +1,6 @@
 import {describe,test,expect} from '@jest/globals';
 import {validateTeamPermission,hashSecret,secureToken,validateActionBody,evaluateActionOutcome} from '../services/managerIntelligenceService.js';
-import {isManagerDeliveryWindow,managerLocalClock,managerReportWeek,renderManagerWeeklyDigest} from '../services/managerWeeklyDeliveryService.js';
+import {couldBeManagerDeliveryWindow,isManagerDeliveryWindow,managerLocalClock,managerReportWeek,renderManagerWeeklyDigest} from '../services/managerWeeklyDeliveryService.js';
 const now=new Date('2026-10-26T10:30:00Z');
 const org='507f191e810c19729de86001',otherOrg='507f191e810c19729de86002';
 const person='507f191e810c19729de86003',teamId='507f191e810c19729de86004';
@@ -51,6 +51,17 @@ describe('manager digest confidentiality and scheduling',()=>{
   expect(isManagerDeliveryWindow(now,'UTC')).toBe(false);
   expect(isManagerDeliveryWindow(new Date('2026-10-26T06:30:00Z'),'Europe/Tallinn')).toBe(true);
   expect(managerReportWeek(now)).toBe('2026-10-19');
+ });
+ test('skips database polling only outside the global Monday delivery window',()=>{
+  const cases=[['2026-10-25T18:30:00Z','Pacific/Kiritimati'],['2026-10-26T20:30:00Z','Etc/GMT+12'],['2026-10-26T06:30:00Z','Europe/Tallinn'],['2026-10-26T02:45:00Z','Asia/Kathmandu'],['2026-10-25T21:30:00Z','Australia/Sydney']];
+  for(const [instant,zone] of cases){
+   const time=new Date(instant);
+   expect(isManagerDeliveryWindow(time,zone)).toBe(true);
+   expect(couldBeManagerDeliveryWindow(time)).toBe(true);
+  }
+  for(const instant of ['2026-10-25T17:59:00Z','2026-10-26T21:00:00Z','2026-10-27T08:30:00Z']){
+   expect(couldBeManagerDeliveryWindow(new Date(instant))).toBe(false);
+  }
  });
  test('email with no eligible group sends no team name or metrics',()=>{
   const html=renderManagerWeeklyDigest({reportWeek:'2026-10-19',eligible:[],missing:1});
