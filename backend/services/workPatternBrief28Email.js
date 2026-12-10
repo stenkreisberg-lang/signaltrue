@@ -23,7 +23,10 @@ export function renderWorkPatternBrief28Email(
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const fmt = (v, unit) =>
     Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : ' h') : '—';
-  const organization = clientWorkPatternGroup(report.groups[0], report.locale);
+  const organization = clientWorkPatternGroup(
+    report.groups.find((group) => group.key === 'organisation') || report.groups[0],
+    report.locale
+  );
   const decision = organization.decision;
   const status = (m) =>
     ({
@@ -95,7 +98,10 @@ export function renderWorkPatternBrief28Email(
     )
     .join('');
   const url = esc(
-    appUrl.replace(/\/$/, '') + '/app/latest-brief?report=' + encodeURIComponent(report.id)
+    appUrl.replace(/\/$/, '') +
+      '/app/latest-brief?report=' +
+      encodeURIComponent(report.id) +
+      '&group=organisation'
   );
   const html =
     '<!doctype html><html lang="' +
@@ -109,7 +115,9 @@ export function renderWorkPatternBrief28Email(
     '<tr><td style="padding:16px;"><h1 style="font-size:22px;margin:0 0 8px;">' +
     esc(t('Viimased neli nädalat', 'Last four weeks')) +
     '</h1><p style="font-size:13px;margin:0 0 12px;">' +
-    esc(report.orgName + ' · ' + d(report.periodStart) + ' – ' + d(fin(report.periodEnd), true)) +
+    esc(report.orgName + ' · ' + t('Kogu organisatsioon', 'Whole organization')) +
+    '<br>' +
+    esc(d(report.periodStart) + ' – ' + d(fin(report.periodEnd), true)) +
     '<br>' +
     esc(
       t('Viimane nädal: ', 'Latest week: ') +

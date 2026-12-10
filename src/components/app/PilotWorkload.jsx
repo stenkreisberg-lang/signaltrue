@@ -239,8 +239,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
     managers: t('Managers as one team', 'Juhtide tiim'),
   };
   const teamGroup = includeMe ? 'teamIncludingMe' : 'team';
-  const finding =
-    results && mainFinding(results, executive ? ['managers', 'company'] : [teamGroup]);
+  const finding = results && mainFinding(results, executive ? ['company', 'managers'] : ['team']);
   const noData = t('Not enough data', 'Andmeid pole piisavalt');
 
   const metricLabel = (metric, personal, short = false) => {
@@ -380,7 +379,9 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
   return (
     <section className="app-panel space-y-4" aria-labelledby={summaryId}>
       <h2 id={summaryId} className="text-xl font-bold">
-        {t('Workload', 'Töökoormus')}
+        {executive
+          ? t('Workload', 'Töökoormus')
+          : t('This week in your team', 'Mis tiimis sel nädalal muutus?')}
       </h2>
       {failed ? (
         <div role="alert">
@@ -401,32 +402,13 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
             {t('Latest completed week', 'Viimane lõppenud nädal')}:{' '}
             {period(results.periodStart, results.periodEnd)}
           </p>
-          {!executive && (
-            <div className="space-y-1">
-              <label className="flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={includeMe}
-                  aria-describedby={scopeId}
-                  onChange={(event) => setIncludeMe(event.target.checked)}
-                />
-                {t('Include me in the team workload cards', 'Arvesta mind tiimi töökoormuses')}
-              </label>
-              <p id={scopeId} className="text-sm text-slate-600">
-                {t(
-                  'Applies to this workload section and its four weeks. It does not change your own results or the separate team reports below.',
-                  'Muudab ainult siinset tiimi töökoormust ja nelja nädala vaadet. Sinu isiklikud näitajad ning allpool olevad eraldi tiimiaruanded ei muutu.'
-                )}
-              </p>
-            </div>
-          )}
           <div className="rounded-lg border border-teal-200 bg-teal-50 p-4">
             <p className="text-sm font-semibold">
               {finding.group
                 ? groups[finding.group]
                 : executive
                   ? t('Leadership summary', 'Juhtkonna kokkuvõte')
-                  : groups[teamGroup]}
+                  : groups.team}
             </p>
             <p className="mt-1 text-lg font-bold" role="status">
               {takeaway.title}
@@ -441,7 +423,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                 onClick={onOpenTeamActions}
                 className="mt-2 font-semibold text-teal-900 underline"
               >
-                {t('Open team reports and decisions', 'Ava tiimiaruanded ja otsused')}
+                {t('Record a decision', 'Salvesta otsus')}
               </button>
             )}
           </div>
@@ -452,6 +434,25 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                 'Juhid kuuluvad ka kogu organisatsiooni koondisse.'
               )}
             </p>
+          )}
+          {!executive && (
+            <div className="space-y-1 rounded-lg border border-slate-200 p-3">
+              <label className="flex items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={includeMe}
+                  aria-describedby={scopeId}
+                  onChange={(event) => setIncludeMe(event.target.checked)}
+                />
+                {t('Include me in the team workload cards', 'Arvesta mind tiimi töökoormuses')}
+              </label>
+              <p id={scopeId} className="text-sm text-slate-600">
+                {t(
+                  'Changes the team figures and team trend below. Your own figures and the weekly summary stay the same.',
+                  'Muudab allpool tiimi arve ja joont. Sinu näitajad ja nädala kokkuvõte jäävad samaks.'
+                )}
+              </p>
+            </div>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
             {groupKeys.map((key) => (
@@ -487,7 +488,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
               </p>
               <details className="rounded-lg border border-slate-200 p-3">
                 <summary className="cursor-pointer font-semibold">
-                  {t('Exact weekly figures', 'Täpsed nädala arvud')}
+                  {t('Exact weekly figures', 'Vaata numbreid')}
                 </summary>
                 <div className="mt-2 grid gap-3 lg:grid-cols-2">
                   {groupKeys.map((key) => (

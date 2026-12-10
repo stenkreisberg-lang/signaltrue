@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
+import { captureLoginDestination } from '../utils/loginDestination';
 import {
   clearStoredSession,
   getAuthenticatedContext,
@@ -7,6 +8,7 @@ import {
 } from '../utils/authContext';
 
 function ProtectedRoute({ children, allowedRoles }) {
+  const location = useLocation();
   const token = localStorage.getItem('token');
   const [sessionState, setSessionState] = useState(token ? 'checking' : 'missing');
 
@@ -47,15 +49,9 @@ function ProtectedRoute({ children, allowedRoles }) {
   }, [token, allowedRoles]);
 
   if (sessionState === 'missing' || sessionState === 'invalid') {
-    const path = window.location.pathname;
-    const savedId = new URLSearchParams(window.location.search).get('report');
-    // Preserve only the exact, known private report route across login. Never
-    // use an arbitrary return URL supplied by an email or link.
-    const state =
-      path === '/app/latest-brief' && /^[a-f0-9]{24}$/i.test(savedId || '')
-        ? { savedReport: savedId }
-        : undefined;
-    return <Navigate to="/login" replace state={state} />;
+    // Only preserve known product destinations. The authenticated route still
+    // verifies the account and its role before the destination is rendered.
+    return <Navigate to="/login" replace state={captureLoginDestination(location)} />;
   }
 
   if (sessionState === 'forbidden') {

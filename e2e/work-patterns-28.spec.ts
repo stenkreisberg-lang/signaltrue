@@ -88,6 +88,11 @@ test('saved four-week report uses the chosen group and never turns a flagged val
   await page.goto('/app/overview');
   await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
   await expect(page.getByRole('note')).toContainText('Superadmin preview.');
+  await expect(page.getByLabel('Period · last four weeks')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Review ongoing actions' })).toHaveAttribute(
+    'href',
+    '/app/actions#reviews'
+  );
   await expect(
     page.getByRole('heading', { name: 'Review the latest week’s measures' })
   ).toBeVisible();
@@ -112,8 +117,14 @@ test('saved four-week report uses the chosen group and never turns a flagged val
   expect(dimensions[1]).toBeLessThanOrEqual(dimensions[0]);
   await page.getByLabel('Group').selectOption('managers');
   await expect(page.getByText('8 h', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Email preview' })).toHaveCount(0);
   await page.getByLabel('Period · last four weeks').selectOption(older);
   await expect(page).toHaveURL(new RegExp('report=' + older));
+  await page.getByLabel('Group').selectOption('organisation');
+  await expect(page.getByRole('link', { name: 'Email preview' })).toHaveAttribute(
+    'href',
+    '/app/latest-brief?report=' + older + '&group=organisation&format=email'
+  );
   await page.getByRole('link', { name: 'Email preview' }).click();
   await expect(
     page.frameLocator('iframe').getByRole('heading', { name: 'Same saved email: ' + older })

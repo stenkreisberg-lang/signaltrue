@@ -15,6 +15,7 @@ export default function ManagerInvitation() {
   const tr = (en, et) => (language === 'et' ? et : en);
   const [password, setPassword] = useState('');
   const [claimed, setClaimed] = useState(false);
+  const [newAccount, setNewAccount] = useState(false);
   const [token] = useState(() => {
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const value = fragment.get('token');
@@ -76,8 +77,8 @@ export default function ManagerInvitation() {
     }
   };
   return (
-    <main className="min-h-screen bg-slate-50 p-6">
-      <div className="mx-auto mt-16 max-w-xl rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
+    <main className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6">
+      <div className="mx-auto mt-4 max-w-xl rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:mt-12 sm:p-8">
         <p className="text-xs font-bold tracking-widest text-blue-700">
           {tr('SIGNALTRUE · TEAM ACCESS', 'SIGNALTRUE · TIIMIJUHI LIGIPÄÄS')}
         </p>
@@ -93,22 +94,50 @@ export default function ManagerInvitation() {
           </p>
         ) : !localStorage.getItem('token') ? (
           <div className="mt-4 space-y-4">
+            <p className="text-sm font-semibold text-slate-700">
+              {tr(
+                'Step 1 of 2 · Set up access or sign in',
+                '1. samm 2-st · Loo konto või logi sisse'
+              )}
+            </p>
             {claimed ? (
-              <p className="rounded-lg bg-green-50 p-4 text-sm">
+              <p role="status" className="rounded-lg bg-green-50 p-4 text-sm">
                 {tr(
-                  'Your company account is ready. Sign in with your company email and the password you just created. Return to this invitation to accept manager access.',
-                  'Konto on valmis. Logi sisse töömeili ja äsja loodud parooliga ning kinnita kutse.'
+                  'Your account is ready. Sign in with your work email and new password. We’ll bring you back to accept the invitation.',
+                  'Konto on valmis. Logi töömeili ja uue parooliga sisse. Seejärel avaneb kutse kinnitamiseks uuesti.'
                 )}
               </p>
             ) : (
-              <>
-                <p className="text-sm">
-                  {tr(
-                    'If you already use SignalTrue, sign in using the company account HR invited. If HR imported your employee record but you have never signed in, create a password below. This will not grant team access until you accept the invitation.',
-                    'Kui kasutad juba SignalTrued, logi sisse sama töömeiliga, millele kutse saadeti. Esmakordsel kasutamisel loo esmalt parool. Tiimi andmed avanevad pärast sisselogimist ja kutse kinnitamist.'
-                  )}
-                </p>
-                <form onSubmit={claim} className="space-y-3">
+              <p className="text-sm">
+                {tr(
+                  'Use the work email address that received this invitation.',
+                  'Kasuta sama töömeili, kuhu see kutse saadeti.'
+                )}
+              </p>
+            )}
+            <Link
+              to="/login"
+              className="inline-block rounded-lg bg-slate-900 px-5 py-3 font-semibold text-white"
+            >
+              {tr('Sign in with work email', 'Logi sisse töömeiliga')}
+            </Link>
+            {!claimed && (
+              <div className="border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  aria-expanded={newAccount}
+                  aria-controls="manager-create-account"
+                  className="font-semibold text-blue-800 underline"
+                  onClick={() => setNewAccount((open) => !open)}
+                >
+                  {tr('First time? Create a password', 'Esimest korda siin? Loo parool')}
+                </button>
+                <form
+                  id="manager-create-account"
+                  hidden={!newAccount}
+                  onSubmit={claim}
+                  className="mt-3 space-y-3"
+                >
                   <label className="block text-sm font-semibold">
                     {tr(
                       'New password for your invited company account',
@@ -130,26 +159,20 @@ export default function ManagerInvitation() {
                     disabled={busy || password.length < 12}
                     className="rounded-lg border px-4 py-2 text-sm font-bold disabled:opacity-50"
                   >
-                    {tr('Create my company account', 'Loo konto')}
+                    {tr('Create account', 'Loo konto')}
                   </button>
                 </form>
-              </>
+              </div>
             )}
-            <Link
-              to="/login"
-              className="inline-block rounded-lg bg-slate-900 px-5 py-3 font-semibold text-white"
-            >
-              {tr('Sign in with invited account', 'Logi sisse töömeiliga')}
-            </Link>
-            <p className="text-xs text-slate-500">
-              {tr(
-                'The one-time invitation remains tied to the HR-nominated email. Return to this page after signing in to accept the team assignment.',
-                'Ühekordne kutse kehtib personalijuhi valitud töömeilile. Pärast sisselogimist saad kutse kinnitada.'
-              )}
-            </p>
           </div>
         ) : invite ? (
           <div className="mt-5 space-y-4">
+            <p className="text-sm font-semibold text-slate-700">
+              {tr(
+                'Step 2 of 2 · Accept your team invitation',
+                '2. samm 2-st · Võta tiimi kutse vastu'
+              )}
+            </p>
             <p>
               {tr(
                 'You have been invited to view aggregate work patterns for',
@@ -188,11 +211,11 @@ export default function ManagerInvitation() {
               </button>
             </div>
           </div>
-        ) : (
-          <p className="mt-4 text-sm text-slate-600">
+        ) : !error ? (
+          <p role="status" className="mt-4 text-sm text-slate-600">
             {tr('Verifying invitation…', 'Kontrollin kutset…')}
           </p>
-        )}
+        ) : null}
         {error && (
           <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
             {language === 'et'

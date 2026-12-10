@@ -259,3 +259,17 @@
   font-weight: 700;
   border-color: #85b8a9;
 }
+
+.wp28-controls {
+  margin-bottom: 0.85rem;
+}
+
+.wp28-decision-links .wp28-primary-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.35rem;
+  background: #075850;
+  color: #fff;
+  text-decoration: none;
+}

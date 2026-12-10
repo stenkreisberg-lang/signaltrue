@@ -162,7 +162,6 @@ export function WorkPatternBrief28({
     ['focus_time', Timer, t('Kalendriaeg', 'Calendar time')],
     ['after_hours', MessageSquare, t('Tööväline suhtlus', 'After-hours messages')],
   ];
-  const metrics = selected.metrics.filter((item) => !filter || item.key === filter);
   // The backend owns validation. Do not surface legacy operational instructions
   // if the old backend is still serving during a deployment.
   const decision =
@@ -184,7 +183,26 @@ export function WorkPatternBrief28({
             'See what has changed in the next report.'
           ),
         };
-  const pageLink = '/app/latest-brief?report=' + report.id + '&group=' + selected.key;
+  const currentChart =
+    selected.metrics.find((metric) => metric.key === decision.kind) ||
+    selected.metrics.find(
+      (metric) =>
+        Number.isFinite(metric.current) &&
+        metric.status !== 'review' &&
+        metric.points.at(-1)?.flagged !== true
+    );
+  const metrics = overview
+    ? currentChart
+      ? [currentChart]
+      : []
+    : selected.metrics.filter((item) => !filter || item.key === filter);
+  const scope = labels[selected.key];
+  const pageLink =
+    '/app/latest-brief?' +
+    new URLSearchParams({
+      report: report.id,
+      group: selected.key,
+    });
   const actionLink = '/app/actions#start';
   return (
     <AppShell
@@ -228,35 +246,6 @@ export function WorkPatternBrief28({
             </ul>
           </details>
         )}
-        <div className="wp28-controls">
-          <label>
-            {t('Rühm', 'Group')}
-            <div className="wp28-select">
-              <select value={selected.key} onChange={(e) => set('group', e.target.value)}>
-                {report.groups.map((group) => (
-                  <option key={group.key} value={group.key}>
-                    {labels[group.key]}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={16} aria-hidden />
-            </div>
-          </label>
-          <label>
-            {t('Periood · viimased 4 nädalat', 'Period · last four weeks')}
-            <div className="wp28-select">
-              <select value={report.id} onChange={(e) => set('report', e.target.value)}>
-                {history.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.periodStart ? date(item.periodStart) + ' – ' : ''}
-                    {until(item.periodEnd, true)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={16} aria-hidden />
-            </div>
-          </label>
-        </div>
         <header className="wp28-title">
           <h1>
             {overview
@@ -264,11 +253,49 @@ export function WorkPatternBrief28({
               : t('Kuidas töökorraldus muutus?', 'How did work patterns change?')}
           </h1>
           <p>
-            {date(report.periodStart)} – {until(report.periodEnd, true)} ·{' '}
-            {t('Viimane nädal', 'Latest week')}: {date(report.latestWeekStart)} –{' '}
-            {until(report.periodEnd)}
+            <strong>{scope}</strong> · {t('Viimane nädal', 'Latest week')}:{' '}
+            {date(report.latestWeekStart)} – {until(report.periodEnd)}
+          </p>
+          <p>
+            {t('Neli nädalat', 'Four weeks')}: {date(report.periodStart)} –{' '}
+            {until(report.periodEnd, true)}
           </p>
         </header>
+        {(!overview || report.groups.length > 1) && (
+          <div className="wp28-controls">
+            {report.groups.length > 1 && (
+              <label>
+                {t('Rühm', 'Group')}
+                <div className="wp28-select">
+                  <select value={selected.key} onChange={(e) => set('group', e.target.value)}>
+                    {report.groups.map((group) => (
+                      <option key={group.key} value={group.key}>
+                        {labels[group.key]}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={16} aria-hidden />
+                </div>
+              </label>
+            )}
+            {!overview && (
+              <label>
+                {t('Periood · viimased 4 nädalat', 'Period · last four weeks')}
+                <div className="wp28-select">
+                  <select value={report.id} onChange={(e) => set('report', e.target.value)}>
+                    {history.map((item) => (
+                      <option value={item.id} key={item.id}>
+                        {item.periodStart ? date(item.periodStart) + ' – ' : ''}
+                        {until(item.periodEnd, true)}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={16} aria-hidden />
+                </div>
+              </label>
+            )}
+          </div>
+        )}
         <section className="wp28-decision" aria-labelledby="wp28-decision-heading">
           <h2 id="wp28-decision-heading">{decision.headline}</h2>
           <dl>
@@ -287,10 +314,31 @@ export function WorkPatternBrief28({
           </dl>
           <div className="wp28-decision-links">
             {!['stable', 'watch', 'limited'].includes(decision.kind) && (
-              <Link to={actionLink}>{t('Pane järgmine samm kirja', 'Record the next step')}</Link>
+              <Link
+                to={actionLink}
+                state={{
+                  reportDecision: {
+                    kind: decision.kind,
+                    action: decision.action,
+                    evidence:
+                      scope +
+                      ' · ' +
+                      date(report.latestWeekStart) +
+                      ' – ' +
+                      until(report.periodEnd) +
+                      ': ' +
+                      decision.evidence,
+                  },
+                }}
+              >
+                {t('Pane järgmine samm kirja', 'Record the next step')}
+              </Link>
             )}
+            <Link to="/app/actions#reviews">
+              {t('Vaata pooleliolevaid tegevusi', 'Review ongoing actions')}
+            </Link>
             {overview && (
-              <Link to={pageLink}>
+              <Link className="wp28-primary-link" to={pageLink}>
                 {t('Ava sama nelja nädala aruanne', 'Open this exact four-week report')}
               </Link>
             )}
@@ -311,72 +359,76 @@ export function WorkPatternBrief28({
             ))}
           </nav>
         )}
-        <section
-          className="wp28-evidence"
-          aria-label={t('Nädalate mõõdikud', 'Weekly measurements')}
-        >
-          <div className="wp28-row wp28-head" aria-hidden="true">
-            <span>{t('Mõõdik', 'Metric')}</span>
-            <span>{t('Viimane nädal', 'Latest week')}</span>
-            <span>{t('4 nädala ajalugu', 'Four-week history')}</span>
+        {metrics.length > 0 && (
+          <section
+            className="wp28-evidence"
+            aria-label={t('Nädalate mõõdikud', 'Weekly measurements')}
+          >
+            <div className="wp28-row wp28-head" aria-hidden="true">
+              <span>{t('Mõõdik', 'Metric')}</span>
+              <span>{t('Viimane nädal', 'Latest week')}</span>
+              <span>{t('4 nädala ajalugu', 'Four-week history')}</span>
+            </div>
+            {metrics.map((metric) => {
+              const withheld = metric.status === 'review' || metric.points.at(-1)?.flagged === true;
+              const [labelEt, labelEn, helpEt, helpEn] = names[metric.key];
+              const label = t(labelEt, labelEn);
+              return (
+                <article className="wp28-row" key={metric.key}>
+                  <div>
+                    <h2>{label}</h2>
+                    <details>
+                      <summary>
+                        <Info size={14} aria-hidden />
+                        {t('Mida see tähendab?', 'What does this mean?')}
+                      </summary>
+                      <p>{t(helpEt, helpEn)}</p>
+                      {!withheld && metric.contributors != null && (
+                        <p>
+                          {t('Andmed olemas', 'Data available')}: {metric.contributors}/
+                          {metric.population}
+                          {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
+                        </p>
+                      )}
+                      {!withheld && metric.meetingBreakdown && (
+                        <p>
+                          {t('Viimase nädala kalendriajast', 'Scheduled time last week')}:{' '}
+                          {fmt(metric.meetingBreakdown.recurring, 'h')}{' '}
+                          {t('korduvad koosolekud', 'recurring meetings')} ·{' '}
+                          {fmt(metric.meetingBreakdown.other, 'h')}{' '}
+                          {t('muud kirjed', 'other entries')}
+                        </p>
+                      )}
+                    </details>
+                  </div>
+                  <div className="wp28-value">
+                    <strong>{fmt(withheld ? null : metric.current, metric.unit)}</strong>
+                    {!withheld && metric.previous != null && (
+                      <span>
+                        {t('Eelmisel nädalal', 'Prior week')}: {fmt(metric.previous, metric.unit)}
+                      </span>
+                    )}
+                    {status(metric) && <span>{status(metric)}</span>}
+                    {!withheld && metric.baseline != null && (
+                      <span>
+                        {t('Oma võrdlus', 'Own baseline')}: {fmt(metric.baseline, metric.unit)}
+                      </span>
+                    )}
+                  </div>
+                  <Chart metric={metric} date={date} format={fmt} title={label} />
+                </article>
+              );
+            })}
+          </section>
+        )}
+        {!overview && selected.key === 'organisation' && (
+          <div className="wp28-footer">
+            <Link to={pageLink + '&format=email'}>
+              <Mail size={14} aria-hidden />
+              {t('E-kirja eelvaade', 'Email preview')}
+            </Link>
           </div>
-          {metrics.map((metric) => {
-            const withheld = metric.status === 'review' || metric.points.at(-1)?.flagged === true;
-            const [labelEt, labelEn, helpEt, helpEn] = names[metric.key];
-            const label = t(labelEt, labelEn);
-            return (
-              <article className="wp28-row" key={metric.key}>
-                <div>
-                  <h2>{label}</h2>
-                  <details>
-                    <summary>
-                      <Info size={14} aria-hidden />
-                      {t('Mida see tähendab?', 'What does this mean?')}
-                    </summary>
-                    <p>{t(helpEt, helpEn)}</p>
-                    {!withheld && metric.contributors != null && (
-                      <p>
-                        {t('Andmed olemas', 'Data available')}: {metric.contributors}/
-                        {metric.population}
-                        {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
-                      </p>
-                    )}
-                    {!withheld && metric.meetingBreakdown && (
-                      <p>
-                        {t('Viimase nädala kalendriajast', 'Scheduled time last week')}:{' '}
-                        {fmt(metric.meetingBreakdown.recurring, 'h')}{' '}
-                        {t('korduvad koosolekud', 'recurring meetings')} ·{' '}
-                        {fmt(metric.meetingBreakdown.other, 'h')}{' '}
-                        {t('muud kirjed', 'other entries')}
-                      </p>
-                    )}
-                  </details>
-                </div>
-                <div className="wp28-value">
-                  <strong>{fmt(withheld ? null : metric.current, metric.unit)}</strong>
-                  {!withheld && metric.previous != null && (
-                    <span>
-                      {t('Eelmisel nädalal', 'Prior week')}: {fmt(metric.previous, metric.unit)}
-                    </span>
-                  )}
-                  {status(metric) && <span>{status(metric)}</span>}
-                  {!withheld && metric.baseline != null && (
-                    <span>
-                      {t('Oma võrdlus', 'Own baseline')}: {fmt(metric.baseline, metric.unit)}
-                    </span>
-                  )}
-                </div>
-                <Chart metric={metric} date={date} format={fmt} title={label} />
-              </article>
-            );
-          })}
-        </section>
-        <div className="wp28-footer">
-          <Link to={'/app/latest-brief?report=' + report.id + '&format=email'}>
-            <Mail size={14} aria-hidden />
-            {t('E-kirja eelvaade', 'Email preview')}
-          </Link>
-        </div>
+        )}
       </div>
     </AppShell>
   );

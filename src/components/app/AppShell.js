@@ -12,7 +12,9 @@ const ESTONIAN_NAVIGATION = {
   'Actions & reviews': 'Tegevused ja järelkontroll',
   Reports: 'Aruanded',
   'Monthly reports': 'Kuuaruanded',
-  'Settings & access': 'Seaded ja ligipääs',
+  'Source status': 'Andmeallikate seis',
+  'Company overview': 'Ettevõtte ülevaade',
+  'Report delivery': 'Aruannete saatmine',
   'Work-pattern evidence': 'Töömustri mõõtmised',
   'Pattern history': 'Muutused ajas',
   'Action records': 'Salvestatud tegevused',
@@ -44,7 +46,13 @@ const links = [
     group: 'Start',
     roles: ['master_admin', 'admin', 'hr_admin'],
   },
-  { to: '/app/signal-coverage', label: 'Settings & access', group: 'Start' },
+  {
+    to: '/app/signal-coverage',
+    label: 'Source status',
+    group: 'Settings',
+    secondary: true,
+    roles: ['master_admin', 'admin', 'hr_admin', 'org_admin', 'executive', 'compliance'],
+  },
   { to: '/app/signals', label: 'Work-pattern evidence', group: 'Explore', secondary: true },
   { to: '/app/active-monitoring', label: 'Pattern history', group: 'Explore', secondary: true },
   { to: '/app/actions', label: 'Action records', group: 'Explore', secondary: true },
@@ -102,7 +110,7 @@ const links = [
 const managerLinks = [
   { to: '/app/manager', label: 'My team', group: 'Start' },
   { to: '/app/manager#actions', label: 'Actions & reviews', group: 'Start' },
-  { to: '/app/manager#reports', label: 'Reports', group: 'Start' },
+  { to: '/app/manager#reports', label: 'Report delivery', group: 'Start' },
 ];
 
 export function PageHeader({ eyebrow, title, description, action }) {
@@ -132,7 +140,30 @@ export default function AppShell({
   const isImpersonating = Boolean(localStorage.getItem('impersonation_token'));
   const et = locale === 'et';
 
-  const visibleLinks = (mode === 'manager' ? managerLinks : links).filter(
+  const home =
+    mode === 'manager'
+      ? '/app/manager'
+      : user?.role === 'hr_admin'
+        ? '/app/employees'
+        : user?.role === 'executive'
+          ? '/app/executive-summary'
+          : user?.role === 'it_admin'
+            ? '/integrations'
+            : '/app/overview';
+  const roleLinks =
+    user?.role === 'hr_admin' && mode !== 'manager'
+      ? links
+          .filter((link) => link.to !== '/app/overview')
+          .concat({ ...links[0], group: 'Explore', secondary: true })
+      : user?.role === 'executive' && mode !== 'manager'
+        ? [
+            { to: home, label: 'Company overview', group: 'Start' },
+            ...links.filter(
+              (link) => !['/app/executive-summary', '/app/overview'].includes(link.to)
+            ),
+          ]
+        : links;
+  const visibleLinks = (mode === 'manager' ? managerLinks : roleLinks).filter(
     (link) =>
       (mode === 'manager' ||
         !link.adminOnly ||
@@ -145,7 +176,7 @@ export default function AppShell({
   const isOnSecondaryPage = secondaryLinks.some((link) => location.pathname.startsWith(link.to));
 
   useEffect(() => {
-    if (!window.matchMedia('(max-width: 1040px)').matches) return;
+    if (!window.matchMedia?.('(max-width: 1040px)').matches) return;
 
     navigationRef.current
       ?.querySelector('.app-nav-link.is-active')
@@ -177,13 +208,17 @@ export default function AppShell({
     <div className="app-shell">
       <aside className="app-sidebar">
         <div className="app-sidebar-inner">
-          <Link to={mode === 'manager' ? '/app/manager' : '/app/overview'} className="app-brand">
+          <Link to={home} className="app-brand">
             <span className="app-brand-mark" aria-hidden="true">
               ST
             </span>
             <span className="font-display font-bold tracking-tight">SignalTrue</span>
           </Link>
-          <nav ref={navigationRef} className="app-navigation" aria-label="Application navigation">
+          <nav
+            ref={navigationRef}
+            className="app-navigation"
+            aria-label={et ? 'Rakenduse menüü' : 'Application navigation'}
+          >
             {visibleLinks
               .filter((link) => !link.secondary)
               .map((link, index, primaryLinks) => (

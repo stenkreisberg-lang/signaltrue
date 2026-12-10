@@ -28,26 +28,93 @@ export function managerReportWeek(now, timezone = 'UTC'){
  localDate.setUTCDate(localDate.getUTCDate() - ((localDate.getUTCDay()+6)%7) - 7);
  return localDate.toISOString().slice(0,10);
 }
-export function renderManagerWeeklyDigest({reportWeek,eligible=[],missing=0,locale='en',link='https://www.signaltrue.ai/app/manager'}){
- const et=locale==='et';
+export function managerDigestWeekRange(weekKey) {
+ const key=String(weekKey||'');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(key))return null;
+ const monday=new Date(key+'T00:00:00.000Z');
+ if(!Number.isFinite(+monday)||monday.toISOString().slice(0,10)!==key||monday.getUTCDay()!==1)return null;
+ const sunday=new Date(+monday+6*86400000);
+ return {start:key,end:sunday.toISOString().slice(0,10)};
+}
+
+export function managerDigestTeam(data, scope, locale='en') {
+ const findings=(data.findings||[]).filter(f=>Number.isFinite(f.baseline)&&Number.isFinite(f.current))
+   .map(({label,unit,baseline,current,question})=>({label,unit,baseline,current,question}));
+ const figures=(data.trendSeries||[]).flatMap(series=>{
+   const point=series.points.at(-1);
+   return point?.verified && Number.isFinite(point.value)
+     ? [{label:series.label,unit:series.unit,value:point.value}] : [];
+ });
+ if(!figures.length && Number.isFinite(data.current)){
+   figures.push({label:locale==='et'?'Koosolekuid kalendrikasutaja kohta':'Meetings per calendar participant',value:data.current,unit:''});
+ }
+ return {assignmentId:scope?._id,teamId:scope?.teamId,teamName:data.teamName,findings,figures};
+}
+
+export function renderManagerWeeklyDigest({reportWeek,eligible=[],missing=0,locale='en',snapshot,link='https://www.signaltrue.ai/app/manager'}){
+ const teams=snapshot?.teams || eligible.map(data=>managerDigestTeam(data,null,locale));
+ const missingCount=snapshot ? snapshot.missingScopes.length : missing;
+ const et=(snapshot?.locale || locale)==='et';
  const t=(en,estonian)=>et?estonian:en;
  const fmt=value=>new Intl.NumberFormat(et?'et-EE':'en-GB',{maximumFractionDigits:2}).format(value);
- const blocks=eligible.map(data=>{
-   const findings=(data.findings || []).map(f=>'<p><strong>'+esc(f.label)+'</strong>: '+esc(fmt(f.baseline))+
+ const period=managerDigestWeekRange(reportWeek);
+ const blocks=teams.map(data=>{
+   const findings=data.findings.map(f=>'<p><strong>'+esc(f.label)+'</strong>: '+esc(fmt(f.baseline))+
      ' → '+esc(fmt(f.current))+' '+esc(f.unit)+'</p><p>'+esc(f.question)+'</p>');
-   const latest=(data.trendSeries || []).filter(series=>series.points.at(-1)?.verified).map(series=>
-     '<li>'+esc(series.label)+': '+esc(fmt(series.points.at(-1).value))+' '+esc(series.unit)+'</li>');
-   if(!latest.length && Number.isFinite(data.current))latest.push('<li>'+t('Meetings per calendar participant','Koosolekuid kalendrikasutaja kohta')+': '+esc(fmt(data.current))+'</li>');
+   const latest=data.figures.map(f=>'<li>'+esc(f.label)+': '+esc(fmt(f.value))+
+     (f.unit?' '+esc(f.unit):'')+'</li>');
    return '<section><h2>'+esc(data.teamName)+'</h2>'+findings.join('')+
      (findings.length?'':'<p>'+t('There is insufficient evidence to rank a change.','Muutuse esiletõstmiseks napib võrreldavaid andmeid.')+'</p>')+
      (latest.length?'<ul>'+latest.join('')+'</ul>':'')+'</section>';
  }).join('');
  return '<!doctype html><html lang="'+(et?'et':'en')+'"><body style="max-width:580px;margin:20px auto;font-family:Arial,sans-serif;color:#17293c">'+
- '<h1>'+t('Your team this week','Sinu tiimi nädal')+'</h1><p>'+esc(reportWeek)+'</p>'+blocks+
- (!eligible.length?'<p>'+t('This week no authorized team met the evidence thresholds.','Sel nädalal ei olnud üheski kinnitatud tiimis aruandeks piisavalt andmeid.')+'</p>':'')+
- (missing?'<p>'+t('Some team measurements were unavailable.','Osa tiimide mõõtmistest puudub.')+'</p>':'')+
+ '<h1>'+t('Your team this week','Sinu tiimi nädal')+'</h1><p>'+esc(reportWeek)+(period?' – '+esc(period.end):'')+'</p>'+blocks+
+ (!teams.length?'<p>'+t('This week no authorized team met the evidence thresholds.','Sel nädalal ei olnud üheski kinnitatud tiimis aruandeks piisavalt andmeid.')+'</p>':'')+
+ (missingCount?'<p>'+t('Some team measurements were unavailable.','Osa tiimide mõõtmistest puudub.')+'</p>':'')+
  '<p>'+t('Discuss possible explanations with the team.','Arutage võimalikke selgitusi tiimiga.')+'</p>'+
- '<a href="'+esc(link)+'">'+t('Open my team dashboard','Ava tiimi ülevaade')+'</a></body></html>';
+ '<a href="'+esc(link)+'">'+t('Open this report','Ava see aruanne')+'</a></body></html>';
+}
+export function projectCurrentManagerDigest({record,user,assignments,teams,now=new Date()}){
+ const period=managerDigestWeekRange(record?.weekKey);
+ const snapshot=record?.digestSnapshot;
+ if(!period||!snapshot||!['sent','delivered'].includes(record.status)||
+   !record.sentAt||id(record.orgId)!==id(user?.orgId)||id(record.managerUserId)!==id(user?._id))return null;
+ const byAssignment=new Map(assignments.map(assignment=>[id(assignment),assignment]));
+ const byTeam=new Map(teams.map(team=>[id(team),team]));
+ const valid=scope=>{
+   const assignment=byAssignment.get(id(scope.assignmentId));
+   // Re-acceptance after this email does not restore access to this old grant.
+   return Boolean(assignment?.acceptedAt &&
+     Number.isFinite(+new Date(assignment.acceptedAt)) &&
+     +new Date(assignment.acceptedAt)<=+new Date(record.sentAt) &&
+     validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
+       orgId:user.orgId,teamId:scope.teamId,now}));
+ };
+ const teamReports=snapshot.teams.filter(valid).map(({teamName,findings,figures})=>({
+   teamName,findings:findings.map(({label,unit,baseline,current,question})=>({label,unit,baseline,current,question})),
+   figures:figures.map(({label,unit,value})=>({label,unit,value})),
+ }));
+ const missing=snapshot.missingScopes.filter(valid).length;
+ return teamReports.length||missing ? {period,locale:snapshot.locale,teams:teamReports,missing} : null;
+}
+
+export async function readManagerDigest({user,weekKey}){
+ if(!managerDigestWeekRange(weekKey))return null;
+ const [record,org]=await Promise.all([
+   ManagerReportDelivery.findOne({orgId:user.orgId,managerUserId:user._id,weekKey,
+     status:{$in:['sent','delivered']},digestSnapshot:{$exists:true}})
+     .select('orgId managerUserId weekKey status sentAt digestSnapshot').sort({sentAt:-1}).lean(),
+   Organization.exists({_id:user.orgId,...ACTIVE_ORG_FILTER}),
+ ]);
+ if(!record?.digestSnapshot||!org)return null;
+ const scopes=[...record.digestSnapshot.teams,...record.digestSnapshot.missingScopes];
+ const [assignments,teams]=await Promise.all([
+   ManagerAssignment.find({_id:{$in:scopes.map(s=>s.assignmentId)},orgId:user.orgId,
+     managerUserId:user._id,status:'active',revokedAt:null,acceptedAt:{$ne:null}}).lean(),
+   Team.find({_id:{$in:scopes.map(s=>s.teamId)},orgId:user.orgId})
+     .select('_id orgId isActive analyticsEnabled structure').lean(),
+ ]);
+ return projectCurrentManagerDigest({record,user,assignments,teams});
 }
 export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options={}) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true'&&!options.forceDryRun)
@@ -63,21 +130,26 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
  for(const [managerUserId,scopes] of byUser) {
   const user=await User.findOne({_id:managerUserId,orgId,accountStatus:'active'}).select('_id orgId email accountStatus').lean();
   if(!user?.email)continue;
-  const eligible=[],acceptedIds=[],missingIds=[];
+  const eligible=[],acceptedIds=[],missingIds=[],missingScopes=[];
   for(const scope of scopes){
    const team=await Team.findOne({_id:scope.teamId,orgId,isActive:{$ne:false}}).select('_id orgId name isActive metadata analyticsEnabled structure').lean();
    if(!validateTeamPermission({user,assignment:scope,team,orgId,teamId:scope.teamId,now}))continue;
    const data=await getScopedTeamMeasurements({orgId,team,minimum:config.minimum,locale:config.locale,now});
-   if(data.eligible){eligible.push(data);acceptedIds.push(id(scope._id))}
-   else missingIds.push(id(scope._id));
+   // The measurement service groups by UTC, but delivery is scheduled in the
+   // tenant's zone. Never attach a previous UTC week's values to a newer label.
+   const prepared=data.eligible && data.points?.at(-1)?.date===weekKey
+     ? managerDigestTeam(data,scope,config.locale) : null;
+   if(prepared?.figures.length){eligible.push(prepared);acceptedIds.push(id(scope._id))}
+   else {missingIds.push(id(scope._id));missingScopes.push({assignmentId:scope._id,teamId:scope.teamId})}
   }
   if(!acceptedIds.length&&!missingIds.length)continue;
   if(options.forceDryRun){results.push({managerUserId,eligible:eligible.length,suppressed:missingIds.length,status:'dry_run'});continue}
   if(!process.env.RESEND_API_KEY){results.push({managerUserId,status:'transport_not_configured'});continue}
+  const snapshot={locale:config.locale,teams:eligible,missingScopes};
   let claim;
   try{
    claim=await ManagerReportDelivery.create({orgId,managerUserId,weekKey,templateVersion:TEMPLATE,
-     claimedAt:new Date(),attemptCount:1,status:'claimed'});
+     claimedAt:new Date(),attemptCount:1,status:'claimed',digestSnapshot:snapshot});
   }catch(e){if(e?.code===11000){results.push({managerUserId,status:'already_claimed'});continue}throw e}
   // Revocation and opt-out are verified a second time just before network send.
   const still=await ManagerAssignment.find({orgId,_id:{$in:scopes.map(s=>s._id)},managerUserId,
@@ -94,8 +166,8 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
   }
-  const html=renderManagerWeeklyDigest({reportWeek:weekKey,eligible,missing:missingIds.length,locale:config.locale,
-    link:(process.env.FRONTEND_URL||'https://www.signaltrue.ai').replace(/\/$/,'')+'/app/manager'});
+  const html=renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,
+    link:(process.env.FRONTEND_URL||'https://www.signaltrue.ai').replace(/\/$/,'')+'/app/manager?week='+encodeURIComponent(weekKey)+'#saved-report'});
   try{
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,

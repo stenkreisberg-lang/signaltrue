@@ -196,13 +196,19 @@ describe('weekly delivery with a rolling four-week lookback', () => {
       periodStart: weeks.at(-4).start,
       periodEnd: weeks.at(-1).end,
       latestWeekStart: weeks.at(-1).start,
-      groups: [group],
+      groups: [
+        { ...group, key: 'managers' },
+        { ...group, key: 'organisation' },
+      ],
     };
     const mail = renderWorkPatternBrief28Email(report);
     expect(mail.reportId).toBe(report.id);
     expect(mail.html).toContain('10 Nov – 7 December 2026');
     expect(mail.html).toContain('Latest week: 1 Dec – 7 Dec');
     expect(mail.html).toContain('Pilot &amp; Co.');
-    expect(mail.html).toContain('/app/latest-brief?report=' + report.id);
+    expect(mail.html).toContain('Whole organization');
+    expect(mail.html).toContain(
+      '/app/latest-brief?report=' + report.id + '&amp;group=organisation'
+    );
   });
 });

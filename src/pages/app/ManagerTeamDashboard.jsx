@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   LineChart,
   Line,
@@ -13,6 +13,7 @@ import {
 import api from '../../utils/api';
 import PilotWorkload from '../../components/app/PilotWorkload';
 import AppShell from '../../components/app/AppShell';
+import ManagerSavedDigest from './ManagerSavedDigest';
 
 const panel = 'rounded-xl border bg-white p-5';
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2';
@@ -41,6 +42,7 @@ const statusEn = {
 const actionKey = (key) => (key === 'meetings' ? 'meetingsPerRepresentedPerson' : key);
 
 function TeamReport({ team, locale, teamChanged, onPreference }) {
+  const { hash } = useLocation();
   const et = locale === 'et',
     t = (en, etText) => (et ? etText : en);
   const fmt = (v) =>
@@ -72,6 +74,12 @@ function TeamReport({ team, locale, teamChanged, onPreference }) {
     [busy, setBusy] = useState(false);
   const mounted = useRef(false);
   const actionInput = useRef(null);
+  const actionSection = useRef(null);
+  useEffect(() => {
+    if (hash === '#actions' && report?.eligible && !failed) {
+      actionSection.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [hash, report, failed]);
   const path = '/manager-intelligence/teams/' + team.teamId;
   useEffect(() => {
     mounted.current = true;
@@ -112,8 +120,8 @@ function TeamReport({ team, locale, teamChanged, onPreference }) {
       if (mounted.current)
         setError(
           t(
-            'Could not complete the request. Check access and current evidence, then retry.',
-            'Toiming ebaõnnestus. Kontrolli ligipääsu ja andmete olemasolu ning proovi uuesti.'
+            'Could not complete the request. Please try again.',
+            'Toiming ei õnnestunud. Proovi uuesti.'
           )
         );
     } finally {
@@ -334,7 +342,7 @@ function TeamReport({ team, locale, teamChanged, onPreference }) {
               </button>
             )}
           </section>
-          <section id="actions" className={panel}>
+          <section id="actions" ref={actionSection} className={panel}>
             <h2 className="text-xl font-bold">
               {t('Record a management decision', 'Salvesta juhtimisotsus')}
             </h2>
@@ -518,6 +526,17 @@ function TeamReport({ team, locale, teamChanged, onPreference }) {
 }
 
 export default function ManagerTeamDashboard() {
+  const { search } = useLocation();
+  const week = new URLSearchParams(search).get('week');
+  return week === null ? (
+    <CurrentManagerDashboard />
+  ) : (
+    <ManagerSavedDigest key={week} week={week} />
+  );
+}
+
+function CurrentManagerDashboard() {
+  const { hash } = useLocation();
   const [teams, setTeams] = useState(null),
     [selected, setSelected] = useState(''),
     [pilot, setPilot] = useState(null),
@@ -571,10 +590,23 @@ export default function ManagerTeamDashboard() {
     /* Invalid cached display profile. */
   }
   const teamReports = useRef(null);
+  const deliveryHistory = useRef(null);
+  useEffect(() => {
+    const details =
+      hash === '#actions'
+        ? teamReports.current
+        : hash === '#reports'
+          ? deliveryHistory.current
+          : null;
+    if (!details) return;
+    details.open = true;
+    const target = hash === '#actions' ? details.querySelector('#actions') || details : details;
+    target.scrollIntoView?.({ block: 'start' });
+  }, [hash, selected, teams]);
   const heading = pilot?.executive
     ? et
-      ? 'Juhtkonna töökoormus'
-      : 'Leadership workload'
+      ? 'Ettevõtte ülevaade'
+      : 'Company overview'
     : et
       ? 'Minu tiim'
       : 'My team';
@@ -595,18 +627,26 @@ export default function ManagerTeamDashboard() {
       </select>
     </label>
   ) : null;
+  const canExploreCollaboration =
+    pilot?.executive &&
+    ['executive', 'master_admin', 'admin', 'hr_admin', 'org_admin'].includes(user?.role);
   return (
     <AppShell user={user} mode="manager" locale={locale} section={heading}>
       <div className="mx-auto max-w-6xl space-y-5">
-        <header className="flex flex-wrap justify-between gap-3">
-          <h1 className="text-3xl font-bold">
-            {pilot?.executive ? heading : team?.name || heading}
-          </h1>
-          <Link className={control} to="/dashboard">
-            {et ? 'Tagasi konto juurde' : 'Back to account'}
-          </Link>
+        <header>
+          <h1 className="text-3xl font-bold">{heading}</h1>
+          {!pilot?.executive && team && <p className="mt-1 text-slate-600">{team.name}</p>}
         </header>
-        {pilot?.executive && <PilotWorkload executive locale={locale} />}
+        {pilot?.executive && (
+          <>
+            <PilotWorkload executive locale={locale} />
+            {canExploreCollaboration && (
+              <Link className={control} to="/app/work-network">
+                {et ? 'Vaata tiimide koostööd' : 'Explore team collaboration'}
+              </Link>
+            )}
+          </>
+        )}
         {failed ? (
           <p role="alert">
             {et ? 'Ligipääsu kontroll ebaõnnestus.' : 'Could not verify team access.'}{' '}
@@ -636,9 +676,11 @@ export default function ManagerTeamDashboard() {
                 if (!details) return;
                 details.open = true;
                 const target =
-                  details.querySelector('#actions h2') || details.querySelector('summary');
+                  details.querySelector('#actions input') ||
+                  details.querySelector('#actions h2') ||
+                  details.querySelector('summary');
                 if (target) {
-                  target.tabIndex = -1;
+                  if (target.tagName === 'H2') target.tabIndex = -1;
                   target.focus();
                   target.scrollIntoView({ block: 'start' });
                 }
@@ -678,10 +720,10 @@ export default function ManagerTeamDashboard() {
             teamChanged={teamSelect}
           />
         )}
-        <section id="reports" className={panel}>
-          <h2 className="text-lg font-bold">
+        <details id="reports" ref={deliveryHistory} className={panel}>
+          <summary className="cursor-pointer text-lg font-bold">
             {et ? 'Minu aruannete saatmisajalugu' : 'My report delivery history'}
-          </h2>
+          </summary>
           {deliveryFailed ? (
             <p>
               {et ? 'Saatmisajalugu ei saanud laadida.' : 'Delivery history could not be loaded.'}
@@ -697,7 +739,7 @@ export default function ManagerTeamDashboard() {
           ) : (
             <p>{et ? 'Saatmiskirjeid veel pole.' : 'No report deliveries recorded.'}</p>
           )}
-        </section>
+        </details>
       </div>
     </AppShell>
   );
