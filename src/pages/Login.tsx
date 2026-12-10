@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import api from '../utils/api';
+import { resumeLoginDestination } from '../utils/loginDestination';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Activity } from 'lucide-react';
@@ -38,16 +39,17 @@ const Login = () => {
       localStorage.setItem('orgId', data.user.orgId);
       localStorage.setItem('teamId', data.user.teamId);
 
+      const resumed = resumeLoginDestination(state);
+      if (resumed) {
+        navigate(resumed, { replace: true });
+        return;
+      }
+
       // Return to the invite claim flow after exact-identity sign-in.
       // The single-use secret stays in sessionStorage; never put it in a
       // redirect query string or server access log.
       if (sessionStorage.getItem('signaltrue_manager_invite_token')) {
         navigate('/app/manager/invite');
-        return;
-      }
-
-      if (typeof state?.savedReport === 'string' && /^[a-f0-9]{24}$/i.test(state.savedReport)) {
-        navigate('/app/latest-brief?report=' + state.savedReport, { replace: true });
         return;
       }
 

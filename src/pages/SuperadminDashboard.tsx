@@ -58,6 +58,14 @@ const SuperadminDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [clientQuery, setClientQuery] = useState('');
+  const clients = organizations.filter((org) =>
+    [org.name, org.domain].some((value) =>
+      String(value || '')
+        .toLowerCase()
+        .includes(clientQuery.trim().toLowerCase())
+    )
+  );
 
   const checkAccess = useCallback(async () => {
     try {
@@ -138,13 +146,11 @@ const SuperadminDashboard: React.FC = () => {
     }
   };
 
-  const handleLoginAsOrgAdmin = async (orgId: string, orgName: string) => {
-    if (
-      !window.confirm(
-        `Log in as admin of "${orgName}"?\n\nYou will see their dashboard exactly as their HR manager/admin does.`
-      )
-    )
-      return;
+  const handleLoginAsOrgAdmin = async (orgId: string, orgName: string, reportOnly = false) => {
+    const purpose = reportOnly
+      ? 'Open the organisation report in an audited support session. This is not a named manager’s view.'
+      : 'Open the customer’s HR workspace in an audited support session.';
+    if (!window.confirm(`Start support session for "${orgName}"?\n\n${purpose}`)) return;
     try {
       const response = await api.post(`/superadmin/organizations/${orgId}/login-as-admin`);
       const { token, user } = response.data;
@@ -152,7 +158,7 @@ const SuperadminDashboard: React.FC = () => {
       localStorage.setItem('impersonation_org', orgName);
       localStorage.setItem('token', token);
       localStorage.setItem('user', JSON.stringify(user));
-      navigate('/dashboard');
+      navigate(reportOnly ? '/app/latest-brief' : '/dashboard');
     } catch (err: any) {
       alert('Failed: ' + (err.response?.data?.message || err.message));
     }
@@ -386,7 +392,16 @@ const SuperadminDashboard: React.FC = () => {
         {/* Organizations Tab */}
         {activeTab === 'organizations' && (
           <div>
-            <h2 style={styles.sectionTitle}>Organizations ({organizations.length})</h2>
+            <h2 style={styles.sectionTitle}>Client support ({clients.length})</h2>
+            <label htmlFor="support-client-search">Find a client by name or domain</label>
+            <input
+              id="support-client-search"
+              type="search"
+              value={clientQuery}
+              onChange={(event) => setClientQuery(event.target.value)}
+              style={{ display: 'block', margin: '6px 0 16px', padding: '6px 10px' }}
+            />
+            {clients.length === 0 && <p>No matching clients.</p>}
 
             <div style={styles.table}>
               <div style={styles.tableHeader}>
@@ -397,7 +412,7 @@ const SuperadminDashboard: React.FC = () => {
                 <span style={{ flex: 2.5 }}>Integrations</span>
                 <span style={{ flex: 1.5 }}>Actions</span>
               </div>
-              {organizations.map((org) => (
+              {clients.map((org) => (
                 <div key={org.id} style={styles.tableRow}>
                   <span style={{ flex: 2 }}>
                     <strong>{org.name}</strong>
@@ -489,7 +504,13 @@ const SuperadminDashboard: React.FC = () => {
                         fontSize: '12px',
                       }}
                     >
-                      Login as admin
+                      Open HR workspace
+                    </button>
+                    <button
+                      onClick={() => handleLoginAsOrgAdmin(org.id, org.name, true)}
+                      style={{ ...styles.button, padding: '4px 8px', fontSize: '12px' }}
+                    >
+                      Preview organisation report
                     </button>
                     {org.pilot?.isActive ? (
                       <button

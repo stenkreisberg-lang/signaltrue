@@ -8,9 +8,9 @@ import { HRAdminOnboarding, ITAdminOnboarding } from '../components/onboarding';
 
 const RETURN_TO_KEY = 'signaltrue:returnTo';
 
-const CompleteDashboardRedirect: React.FC = () => {
+const CompleteDashboardRedirect: React.FC<{ home?: string }> = ({ home = '/app/overview' }) => {
   const requested = sessionStorage.getItem(RETURN_TO_KEY);
-  const destination = requested?.startsWith('/app/') ? requested : '/app/overview';
+  const destination = requested?.startsWith('/app/') ? requested : home;
 
   useEffect(() => {
     sessionStorage.removeItem(RETURN_TO_KEY);
@@ -284,8 +284,8 @@ const DashboardRouter: React.FC = () => {
       return <HRAdminOnboarding status={status} />;
     }
 
-    // Integrations complete - open the evidence-led application dashboard.
-    return <CompleteDashboardRedirect />;
+    // A configured HR administrator starts where they manage teams and access.
+    return <CompleteDashboardRedirect home="/app/employees" />;
   }
 
   // IT Admin Flow
@@ -295,10 +295,10 @@ const DashboardRouter: React.FC = () => {
       return <ITAdminOnboarding status={status} />;
     }
 
-    return <CompleteDashboardRedirect />;
+    return <CompleteDashboardRedirect home="/integrations" />;
   }
 
-  // Admin, Master Admin, executive, and other completed roles use the current application shell.
+  if (role === 'executive') return <CompleteDashboardRedirect home="/app/executive-summary" />;
   return <CompleteDashboardRedirect />;
 };
 

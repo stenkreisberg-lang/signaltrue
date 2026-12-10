@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Clock3, FlaskConical, Play, RefreshCw, Users, XCircle } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
 import AppShell, { PageHeader } from '../../components/app/AppShell';
 import api from '../../utils/api';
 import { getAuthenticatedContext, normalizeId } from '../../utils/authContext';
@@ -94,6 +95,8 @@ function statusLabel(status, et) {
 }
 
 export default function Actions() {
+  const location = useLocation();
+  const prefillOpened = useRef(null);
   const [context, setContext] = useState(null);
   const et = context?.user?.reportLanguage === 'et';
   const t = (en, est) => (et ? est : en);
@@ -214,6 +217,43 @@ export default function Actions() {
     setConsultationParticipantCount('');
     setNotice(null);
   };
+
+  useEffect(() => {
+    const source = location.state?.reportDecision;
+    if (
+      !context?.orgId ||
+      loading ||
+      error ||
+      location.hash !== '#start' ||
+      prefillOpened.current === location.key ||
+      !source ||
+      !['meeting_hours', 'focus_time', 'after_hours'].includes(source.kind) ||
+      typeof source.action !== 'string' ||
+      typeof source.evidence !== 'string'
+    )
+      return;
+    prefillOpened.current = location.key;
+    // The rolling report is organisation/cohort evidence. The owner chooses a
+    // real team and a remeasurement metric; never import the cohort baseline.
+    setDraft({
+      key: 'report-decision',
+      manual: true,
+      fromReport: true,
+      teamId: '',
+      signalType: '',
+      title: source.action.trim().slice(0, 200),
+      description: '',
+      expectedEffect: '',
+      timeframe: '2 weeks',
+    });
+    setRationale(source.evidence.trim().slice(0, 450));
+    setOwnerRole('Team lead');
+    setOwnerName('');
+    setConsultationStatus('planned');
+    setConsultationNotes('');
+    setConsultationParticipantCount('');
+    setNotice(null);
+  }, [context, loading, error, location.hash, location.key, location.state]);
 
   const startAction = async (event) => {
     event.preventDefault();
@@ -382,11 +422,16 @@ export default function Actions() {
               <p className="app-eyebrow">
                 {t('Start a measured change', 'Lisa mõõdetav muudatus')}
               </p>
-              <h2>{draft.manual ? 'Manual measured action' : draft.title}</h2>
+              <h2>{draft.manual ? t('Plan a change', 'Plaani muudatus') : draft.title}</h2>
               <p>
-                {draft.manual
-                  ? 'Use this when the organization has already chosen a change outside a SignalTrue recommendation.'
-                  : draft.expectedEffect || draft.description}
+                {draft.fromReport
+                  ? t(
+                      'Adapt this suggestion to one team. Choose what to remeasure and name an owner.',
+                      'Kohanda soovitus ühele tiimile. Vali, mida uuesti mõõdad, ja määra vastutaja.'
+                    )
+                  : draft.manual
+                    ? t('Describe what the team will try.', 'Kirjelda, mida tiim proovib.')
+                    : draft.expectedEffect || draft.description}
               </p>
             </div>
             <button
@@ -433,10 +478,12 @@ export default function Actions() {
                   {t('Metric to re-measure', 'Mida uuesti mõõta?')}
                   <select
                     value={draft.signalType}
+                    required
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, signalType: event.target.value }))
                     }
                   >
+                    <option value="">{t('Select a metric', 'Vali näitaja')}</option>
                     <option value="meeting_load">{t('Meeting load', 'Koosolekukoormus')}</option>
                     <option value="boundary-erosion">
                       {t('After-hours activity', 'Tööväline aktiivsus')}

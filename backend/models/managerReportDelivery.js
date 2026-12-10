@@ -1,11 +1,38 @@
 import mongoose from 'mongoose';
 
+const digestScopeSchema = new mongoose.Schema({
+  assignmentId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  teamId: { type: mongoose.Schema.Types.ObjectId, required: true },
+}, { _id: false });
+
+const digestFigureSchema = new mongoose.Schema({
+  label: String, unit: String, value: Number,
+}, { _id: false });
+
+const digestFindingSchema = new mongoose.Schema({
+  label: String, unit: String, baseline: Number, current: Number, question: String,
+}, { _id: false });
+
+const digestTeamSchema = new mongoose.Schema({
+  ...digestScopeSchema.obj,
+  teamName: String,
+  findings: { type: [digestFindingSchema], default: undefined },
+  figures: { type: [digestFigureSchema], default: undefined },
+}, { _id: false });
+
+const digestSnapshotSchema = new mongoose.Schema({
+  locale: { type: String, enum: ['en', 'et'], required: true },
+  teams: { type: [digestTeamSchema], default: [] },
+  missingScopes: { type: [digestScopeSchema], default: [] },
+}, { _id: false });
+
 const managerReportDeliverySchema = new mongoose.Schema({
   orgId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
   managerUserId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
   weekKey: { type: String, required: true },
   templateVersion: { type: String, default: 'manager-intelligence-1' },
   status: { type: String, enum: ['claimed', 'sent', 'delivered', 'bounced', 'failed', 'cancelled', 'unknown'], default: 'claimed' },
+  digestSnapshot: { type: digestSnapshotSchema, default: undefined },
   providerMessageId: String, attemptCount: { type: Number, default: 0 },
   lastErrorCode: String, sentAt: Date, claimedAt: Date,
 }, { timestamps: true });

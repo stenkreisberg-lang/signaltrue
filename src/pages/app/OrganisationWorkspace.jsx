@@ -1,5 +1,5 @@
 import { adminTranslator } from '../../utils/adminLanguage';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import api from '../../utils/api';
 import { PageHeader } from '../../components/app/AppShell';
@@ -9,7 +9,54 @@ const input = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2
 const action =
   'rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
 
-function Hierarchy({ teams, people, selected, onSelect, t }) {
+const inviteDirectoryPath = '/manager-intelligence/admin/directory';
+const invitePage = '/app/admin/manager-reporting#invitations';
+const assignmentKey = (teamId, managerId) => JSON.stringify([teamId, managerId]);
+
+function InvitationAction({ assignment, manager, tr, sending, blocked, onInvite }) {
+  if (!manager) return null;
+  if (assignment?.status === 'pending') {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-slate-600">{tr('Not sent', 'Saatmata')}</span>
+        <button
+          type="button"
+          className={action}
+          disabled={blocked}
+          onClick={() => onInvite(assignment.id)}
+        >
+          {sending ? tr('Sending…', 'Saadan…') : tr('Send invitation', 'Saada kutse')}
+        </button>
+      </div>
+    );
+  }
+  if (assignment?.status === 'invited' || assignment?.status === 'active') {
+    return (
+      <p className="text-sm font-semibold text-slate-700">
+        {assignment.status === 'active'
+          ? tr('Access active', 'Ligipääs aktiivne')
+          : tr('Awaiting acceptance', 'Ootab vastuvõtmist')}
+      </p>
+    );
+  }
+  return (
+    <Link className="text-sm font-semibold underline" to={invitePage}>
+      {tr('Manage manager access', 'Halda tiimijuhi ligipääsu')}
+    </Link>
+  );
+}
+
+function Hierarchy({
+  teams,
+  people,
+  selected,
+  onSelect,
+  t,
+  tr,
+  assignments,
+  pendingInvite,
+  onInvite,
+}) {
   const known = new Set(teams.map((t) => t.id));
   const children = (parent) =>
     teams.filter((t) => (known.has(t.parentTeamId) ? t.parentTeamId : null) === parent);
@@ -18,30 +65,48 @@ function Hierarchy({ teams, people, selected, onSelect, t }) {
     const next = new Set(seen);
     next.add(team.id);
     const manager = people.find((p) => p.id === team.formalManagerUserId);
+    const assignment = manager && assignments?.get(assignmentKey(team.id, manager.id));
     return (
       <div key={team.id} className={level > 0 ? 'ml-4 border-l border-slate-200 pl-3' : ''}>
-        <button
-          type="button"
-          onClick={() => onSelect(team.id)}
+        <div
+          role="group"
+          aria-label={team.name}
           className={
-            'mb-2 w-full rounded-lg border p-3 text-left transition ' +
-            (selected === team.id
-              ? 'border-blue-500 bg-blue-50'
-              : 'border-slate-200 bg-white hover:bg-slate-50')
+            'mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 ' +
+            (selected === team.id ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white')
           }
         >
-          <span className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-900">{team.name}</span>
-            <span className="text-xs text-slate-500">
-              {team.memberCount} {t('employees')}
+          <button
+            type="button"
+            onClick={() => onSelect(team.id)}
+            aria-pressed={selected === team.id}
+            className="grow rounded text-left hover:underline"
+          >
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900">{team.name}</span>
+              <span className="text-xs text-slate-500">
+                {team.memberCount} {t('employees')}
+              </span>
             </span>
-          </span>
-          <span className="mt-1 block text-xs text-slate-600">
-            {manager ? t('Formal manager:') + ' ' + manager.name : t('Formal manager not verified')}
-            {' · '}
-            {team.verifiedAt ? t('HR-reviewed structure') : t('Structure needs verification')}
-          </span>
-        </button>
+            <span className="mt-1 block text-xs text-slate-600">
+              {manager
+                ? t('Formal manager:') + ' ' + manager.name
+                : t('Formal manager not verified')}
+              {' · '}
+              {team.verifiedAt ? t('HR-reviewed structure') : t('Structure needs verification')}
+            </span>
+          </button>
+          {assignments && (
+            <InvitationAction
+              assignment={assignment}
+              manager={manager}
+              blocked={Boolean(pendingInvite)}
+              sending={Boolean(assignment && pendingInvite === assignment.id)}
+              onInvite={onInvite}
+              tr={tr}
+            />
+          )}
+        </div>
         {children(team.id).map((child) => render(child, next, level + 1))}
       </div>
     );
@@ -65,6 +130,21 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [recipientEmails, setRecipientEmails] = useState([]);
+  const [inviteAssignments, setInviteAssignments] = useState(null);
+  const [inviteLoadFailed, setInviteLoadFailed] = useState(false);
+  const [pendingInvite, setPendingInvite] = useState('');
+  const inviteLock = useRef(false);
+  const refreshInvites = useCallback(async () => {
+    try {
+      const { data: directory } = await api.get(inviteDirectoryPath);
+      if (!Array.isArray(directory?.assignments)) throw new Error('Invalid invitation directory');
+      setInviteAssignments(directory.assignments);
+      setInviteLoadFailed(false);
+    } catch {
+      setInviteAssignments(null);
+      setInviteLoadFailed(true);
+    }
+  }, []);
   const refresh = useCallback(async () => {
     try {
       const response = await api.get('/organisation-structure');
@@ -78,6 +158,9 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
   useEffect(() => {
     refresh();
   }, [refresh]);
+  useEffect(() => {
+    refreshInvites();
+  }, [refreshInvites]);
   const { hash } = useLocation();
   useEffect(() => {
     const id = hash.slice(1);
@@ -88,6 +171,52 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
 
   const teams = data?.teams || emptyPeople;
   const people = data?.people || emptyPeople;
+  const invitationsByPair = useMemo(() => {
+    if (!inviteAssignments) return null;
+    const matched = new Map();
+    for (const assignment of inviteAssignments) {
+      if (!assignment.id || !assignment.teamId || !assignment.managerUserId) continue;
+      const key = assignmentKey(assignment.teamId, assignment.managerUserId);
+      // An ambiguous pair must be managed on the invitations page, not sent here.
+      matched.set(key, matched.has(key) ? null : assignment);
+    }
+    return matched;
+  }, [inviteAssignments]);
+  const invite = async (assignmentId) => {
+    if (inviteLock.current) return;
+    inviteLock.current = true;
+    setPendingInvite(assignmentId);
+    setError('');
+    setNotice('');
+    try {
+      const { data: result } = await api.post(
+        '/manager-intelligence/admin/assignments/' + encodeURIComponent(assignmentId) + '/invite'
+      );
+      if (result?.status !== 'invited') throw new Error('Unconfirmed invitation');
+      setInviteAssignments(
+        (previous) =>
+          previous?.map((row) => (row.id === assignmentId ? { ...row, status: 'invited' } : row)) ??
+          null
+      );
+      setNotice(
+        tr(
+          'The invitation was sent. Access starts after the manager accepts.',
+          'Kutse on saadetud. Juht saab ligipääsu pärast kutse vastuvõtmist.'
+        )
+      );
+    } catch {
+      setError(
+        tr(
+          'We could not confirm the invitation was sent. Check its status before trying again.',
+          'Kutse saatmist ei õnnestunud kinnitada. Enne uuesti proovimist vaata kutse seisu.'
+        )
+      );
+      await refreshInvites();
+    } finally {
+      inviteLock.current = false;
+      setPendingInvite('');
+    }
+  };
   const team = teams.find((t) => t.id === selected);
   const person = people.find((p) => p.id === personId);
   useEffect(() => {
@@ -144,13 +273,19 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
       <PageHeader
         eyebrow={t('HR / ORGANISATION')}
         title={t('Organisation & teams')}
-        description={t(
-          'Verify the company structure, correct reporting lines and appoint managers. Organisation details are separate from private work-pattern measurements.'
+        description={tr(
+          'Send invitations from the team list, update team assignments and choose who receives the HR report.',
+          'Saada kutsed tiimide nimekirjast, muuda tiimide koosseisu ja vali personaliaruande saajad.'
         )}
         action={
-          <Link to="/app/admin/manager-reporting" className={action}>
-            {t('Manager access')}
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <a href="#team-structure" className={action}>
+              {tr('Invite team managers', 'Saada tiimijuhtidele kutsed')}
+            </a>
+            <Link to={invitePage} className="text-sm font-semibold underline">
+              {tr('All manager invitations', 'Kõik tiimijuhtide kutsed')}
+            </Link>
+          </div>
         }
       />
       {error && (
@@ -233,51 +368,37 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
               </li>
             </ol>
           </section>
-          <div className="grid gap-3 md:grid-cols-4">
-            {[
-              [t('Employees'), data.summary.employees],
-              [t('Teams'), data.summary.teams],
-              [t('Accounts to claim'), data.summary.pendingAccounts],
-              [t('Unverified teams'), data.summary.unverifiedTeams],
-            ].map(([label, value]) => (
-              <div key={label} className="app-panel">
-                <p className="text-xs text-slate-500">{label}</p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-              </div>
-            ))}
-          </div>
-          <div className="app-panel border-amber-200 bg-amber-50">
-            <p className="font-semibold">
-              {t('An organisational chart is not a communication map.')}
-            </p>
-            <p className="mt-1 text-sm">
-              {t(
-                'HR verifies reporting lines. Meeting organisers and Teams channels cannot grant manager access.'
-              )}{' '}
-              {t('Minimum contributors for reporting')} {data.organisation.minimum}.{' '}
-              {t('Reporting also requires adequate source coverage.')}
-              <Link to="/app/signal-coverage" className="ml-1 underline">
-                {t('Check data coverage')}
-              </Link>
-              .
-            </p>
-          </div>
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <section
-              className="app-panel space-y-3"
+              className="app-panel space-y-3 scroll-mt-24"
               id="team-structure"
               aria-label={t('Formal organisation structure')}
             >
               <h2 className="text-xl font-bold">{t('Formal structure')}</h2>
               <p className="text-sm text-slate-600">
-                {t('Choose a team to verify its department and manager.')}
+                {tr(
+                  'Send an invitation beside the manager’s name. Select a team to change its details.',
+                  'Kutse saad saata juhi nime kõrvalt. Tiimi andmete muutmiseks vali tiim.'
+                )}
               </p>
+              {inviteLoadFailed && (
+                <p role="status" className="text-sm text-slate-600">
+                  {tr('Could not load invitation statuses.', 'Kutsete seisu ei saanud laadida.')}{' '}
+                  <Link to={invitePage} className="font-semibold underline">
+                    {tr('Open all invitations', 'Ava kõik kutsed')}
+                  </Link>
+                </p>
+              )}
               <Hierarchy
                 teams={teams}
                 people={people}
                 selected={selected}
                 onSelect={setSelected}
                 t={t}
+                tr={tr}
+                assignments={invitationsByPair}
+                pendingInvite={pendingInvite}
+                onInvite={invite}
               />
               {!teams.length && (
                 <p className="text-sm text-slate-600">
@@ -369,31 +490,6 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
               )}
             </section>
           </div>
-          <section
-            className="app-panel"
-            aria-label={t('Formal organisation compared with coordination patterns')}
-          >
-            <h2 className="text-xl font-bold">{t('Formal structure vs. how teams coordinate')}</h2>
-            <p className="mt-2 text-sm text-slate-600">
-              {t(
-                'Formal reporting relationships come from HR verification. A separate work-network view can show privacy-eligible links based on meetings and available message metadata. It does not infer who reports to whom, and an absent link does not mean that teams never collaborate.'
-              )}
-            </p>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <Link
-                to="/app/work-network"
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"
-              >
-                {t('Review measured cross-team coordination')}
-              </Link>
-              <Link
-                to="/app/signal-coverage"
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"
-              >
-                {t('Check messaging and calendar coverage')}
-              </Link>
-            </div>
-          </section>
           <section
             id="report-recipients"
             className="app-panel space-y-3 scroll-mt-24"
@@ -584,6 +680,69 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
               </div>
             )}
           </section>
+          <details className="app-panel">
+            <summary className="cursor-pointer font-semibold">
+              {tr('Organisation details', 'Organisatsiooni lisainfo')}
+            </summary>
+            <div className="mt-4 space-y-3">
+              <div className="grid gap-3 md:grid-cols-4">
+                {[
+                  [t('Employees'), data.summary.employees],
+                  [t('Teams'), data.summary.teams],
+                  [t('Accounts to claim'), data.summary.pendingAccounts],
+                  [t('Unverified teams'), data.summary.unverifiedTeams],
+                ].map(([label, value]) => (
+                  <div key={label} className="app-panel">
+                    <p className="text-xs text-slate-500">{label}</p>
+                    <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="app-panel border-amber-200 bg-amber-50">
+                <p className="font-semibold">
+                  {t('An organisational chart is not a communication map.')}
+                </p>
+                <p className="mt-1 text-sm">
+                  {t(
+                    'HR verifies reporting lines. Meeting organisers and Teams channels cannot grant manager access.'
+                  )}{' '}
+                  {t('Minimum contributors for reporting')} {data.organisation.minimum}.{' '}
+                  {t('Reporting also requires adequate source coverage.')}
+                  <Link to="/app/signal-coverage" className="ml-1 underline">
+                    {t('Check data coverage')}
+                  </Link>
+                  .
+                </p>
+              </div>
+              <section
+                className="app-panel"
+                aria-label={t('Formal organisation compared with coordination patterns')}
+              >
+                <h2 className="text-xl font-bold">
+                  {t('Formal structure vs. how teams coordinate')}
+                </h2>
+                <p className="mt-2 text-sm text-slate-600">
+                  {t(
+                    'Formal reporting relationships come from HR verification. A separate work-network view can show privacy-eligible links based on meetings and available message metadata. It does not infer who reports to whom, and an absent link does not mean that teams never collaborate.'
+                  )}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <Link
+                    to="/app/work-network"
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"
+                  >
+                    {t('Review measured cross-team coordination')}
+                  </Link>
+                  <Link
+                    to="/app/signal-coverage"
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold"
+                  >
+                    {t('Check messaging and calendar coverage')}
+                  </Link>
+                </div>
+              </section>
+            </div>
+          </details>
         </>
       )}
     </div>

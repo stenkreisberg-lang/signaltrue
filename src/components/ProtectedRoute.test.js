@@ -3,7 +3,10 @@ import { vi } from 'vitest';
 import ProtectedRoute from './ProtectedRoute';
 import { clearStoredSession, getAuthenticatedContext } from '../utils/authContext';
 
-vi.mock('react-router-dom', () => ({ Navigate: ({ to }) => <div>Navigate to {to}</div> }));
+vi.mock('react-router-dom', () => ({
+  useLocation: () => ({ pathname: '/', search: '', hash: '' }),
+  Navigate: ({ to }) => <div>Navigate to {to}</div>,
+}));
 
 vi.mock('../utils/authContext', () => ({
   SESSION_INVALIDATED_EVENT: 'signaltrue:session-invalidated',

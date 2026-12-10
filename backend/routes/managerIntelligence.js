@@ -11,6 +11,7 @@ import Team from '../models/team.js';
 import ManagerAssignment from '../models/managerAssignment.js';
 import ManagerInvitation from '../models/managerInvitation.js';
 import ManagerWorkAction from '../models/managerWorkAction.js';
+import { managerDigestWeekRange, readManagerDigest } from '../services/managerWeeklyDeliveryService.js';
 import { managerInvitationEmail } from '../services/managerInvitationEmail.js';
 import { loadPilotWorkload, pilotWorkloadConfig } from '../services/pilotWorkloadService.js';
 import { assertScopedManager, createScopedAction, getScopedTeamMeasurements, hashSecret, loadManagerRoster,
@@ -325,6 +326,19 @@ router.patch('/admin/assignments/:assignmentId/permissions',requireAdmin,async(r
   await managerAudit({orgId:req.managerAdmin.orgId,actorUserId:req.managerAdmin._id,managerUserId:assignment.managerUserId,
     teamId:assignment.teamId,assignmentId:assignment._id,action:'manager_permission_changed'});
   noStore(res).json({exportEnabled:assignment.exportEnabled,weeklyEmailEnabled:assignment.weeklyEmailEnabled});
+});
+router.get('/me/digests/:week', async(req,res,next)=>{
+  noStore(res);
+  if(!managerDigestWeekRange(req.params.week))
+    return res.status(400).json({message:'Invalid report week'});
+  if(req.user.impersonatedBy)return res.status(403).json({message:'Not authorized'});
+  try {
+    const user=await loadOrgUser(req);
+    if(!user||id(req.user.orgId)!==id(user.orgId))
+      return res.status(403).json({message:'Not authorized'});
+    const report=await readManagerDigest({user,weekKey:req.params.week});
+    return report ? res.json(report) : res.status(404).json({message:'Saved report unavailable'});
+  } catch(error) { return next(error); }
 });
 router.get('/me/deliveries',async(req,res)=>{
   const user=await loadOrgUser(req);
