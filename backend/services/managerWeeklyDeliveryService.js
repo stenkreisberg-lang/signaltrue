@@ -183,8 +183,15 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
  }
  return {weekKey,results};
 }
+// Monday 08:30 local can only occur between Sunday 18:30 UTC (UTC+14)
+// and Monday 20:30 UTC (UTC-12). Keep a conservative half-hour margin.
+export function couldBeManagerDeliveryWindow(now=new Date()) {
+ const day=now.getUTCDay(), hour=now.getUTCHours();
+ return (day===0&&hour>=18)||(day===1&&hour<21);
+}
 export async function runScheduledManagerDigests(now=new Date()) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true')return {enabled:false};
+ if(!couldBeManagerDeliveryWindow(now))return {results:[]};
  const orgs=await Organization.find(ACTIVE_ORG_FILTER).select('_id settings.timezone').lean();
  const results=[];
  for(const org of orgs){
