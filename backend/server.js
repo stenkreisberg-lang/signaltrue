@@ -1,5 +1,6 @@
 // Force redeploy
 import 'dotenv/config';
+import { createLegacyGateway, restoreClientAddress } from './legacyGateway.js';
 import cron from 'node-cron';
 import cors from 'cors';
 import compression from 'compression';
@@ -207,6 +208,18 @@ const PORT = process.env.PORT || 8081;
 
 async function main() {
   try {
+    if (process.env.SIGNALTRUE_LEGACY_GATEWAY === '1') {
+      createLegacyGateway().listen(PORT, '0.0.0.0');
+      return;
+    }
+    if (process.env.SIGNALTRUE_DEPLOYMENT === 'active') {
+      const dbUrl = new URL(process.env.MONGO_URI);
+      if (!process.env.SIGNALTRUE_EXPECTED_DB_HOST ||
+          dbUrl.hostname !== process.env.SIGNALTRUE_EXPECTED_DB_HOST ||
+          dbUrl.pathname !== '/signaltrue') {
+        throw new Error('Unexpected database destination. Refusing to start.');
+      }
+    }
     // --- Database Connection ---
     if (process.env.NODE_ENV !== 'test') {
       if (process.env.USE_IN_MEMORY_DB === '1') {
@@ -336,6 +349,7 @@ async function main() {
     };
     app.use(cors(corsOptions));
     app.set('trust proxy', 1);
+    app.use(restoreClientAddress);
     app.use(requestContext);
 
     // --- Response Compression (gzip) ---
