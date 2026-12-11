@@ -12,7 +12,7 @@ function getStripe() {
 
 // Important: The server must configure express.raw for this path BEFORE express.json()
 // See server.js where we do: app.use('/api/stripe/webhook', express.raw({ type: 'application/json' }))
-router.post('/stripe/webhook', async (req, res) => {
+router.post(['/', '/stripe/webhook'], async (req, res) => {
   const stripe = getStripe();
   if (!stripe) {
     return res.status(503).json({ message: 'Billing not configured. Set STRIPE_SECRET_KEY.' });
