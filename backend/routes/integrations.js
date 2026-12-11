@@ -537,11 +537,11 @@ router.get('/integrations/status', authenticateToken, async (req, res) => {
         ? `/integrations/microsoft/oauth/start?scope=outlook&orgSlug=${orgSlug}&orgId=${orgIdStr}`
         : null,
       microsoftAdminConsent:
-        available.outlook && organization.integrations.microsoft?.tenantId
+        available.outlook && organization.integrations?.microsoft?.tenantId
           ? '/integrations/microsoft/admin-consent/start'
           : null,
       microsoftAdminVerify:
-        available.outlook && organization.integrations.microsoft?.tenantId
+        available.outlook && organization.integrations?.microsoft?.tenantId
           ? '/integrations/microsoft/admin-consent/verify'
           : null,
       jira: available.jira
