@@ -112,3 +112,31 @@ test('recording a report decision opens a draft without creating an action or gu
   expect(screen.getByLabelText('Named owner')).toHaveValue('');
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test('support QA shows an isolated email and verification status without sending', async () => {
+  api.get.mockResolvedValueOnce({
+    data: {
+      preview: true,
+      html: '<p>Kontroll</p>',
+      checks: { mailPermission: 'missing', recipients: 1, qaConfigured: true },
+    },
+  });
+  mount('/app/latest-brief?previewOrg=' + saved);
+  expect(await screen.findByTitle('Weekly email')).toHaveAttribute('sandbox', '');
+  expect(screen.getByText(/Mail.ReadBasic.All missing/)).toBeVisible();
+  expect(api.post).not.toHaveBeenCalled();
+});
+test('Outlook counts never acquire an hours suffix and absent data stays unavailable', async () => {
+  const metrics = [
+    ...group.metrics,
+    { key: 'email_sent', current: 137, points, unit: 'count' },
+    { key: 'email_received', current: null, points, status: 'unavailable', unit: 'count' },
+  ];
+  api.get.mockResolvedValueOnce({
+    data: { ...data, report: { ...data.report, groups: [{ ...group, metrics }] } },
+  });
+  mount('/app/latest-brief?report=' + saved);
+  expect(await screen.findByText('137')).toBeVisible();
+  expect(screen.queryByText('137 h')).toBeNull();
+  expect(screen.getAllByText('Insufficient data').length).toBeGreaterThan(0);
+});

@@ -15,7 +15,6 @@ import { enrichWorkEvents } from './workEventAttributionService.js';
 import mongoose from 'mongoose';
 import crypto from 'node:crypto';
 import { createGoogleWorkspaceAuth } from './googleWorkspaceAdminService.js';
-import { canCollectOutlookMail, collectOutlookMailboxMetadata } from './outlookMailboxMetadata.js';
 import { MICROSOFT_TEAMS_APPLICATION_ROLES } from '../config/microsoftPermissions.js';
 
 export async function fetchGraphCollection(
@@ -751,37 +750,6 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
   }
 
   async fetchEvents(orgId, accessToken, since, until) {
-    const events = await this.fetchCalendarAndTeamsEvents(orgId, accessToken, since, until);
-    const org = await Organization.findById(orgId).select('integrations.microsoft.scope').lean();
-    const enabled = String(process.env.OUTLOOK_MAIL_METADATA_ORG_IDS || '').split(',').map(s => s.trim()).includes(String(orgId));
-    if (!enabled || !['outlook', 'both'].includes(org?.integrations?.microsoft?.scope || 'outlook')) return events;
-    if (!canCollectOutlookMail(enabled, getMicrosoftTokenRoles(accessToken))) {
-      console.warn('[OutlookMail] Metadata collection unavailable: Mail.ReadBasic.All application consent missing');
-      return events;
-    }
-    try {
-      const users = await User.find({ orgId, accountStatus: { $in: ['active', 'pending'] }, 'externalIds.microsoftUserId': { $exists: true, $ne: null } }).select('_id teamId externalIds').lean();
-      let succeeded = 0, failed = 0, count = 0;
-      for (let offset = 0; offset < users.length; offset += 4) {
-        const outcomes = await Promise.allSettled(users.slice(offset, offset + 4).map(user =>
-          collectOutlookMailboxMetadata({ orgId, user, since, until,
-            fetchCollection: url => fetchGraphCollection(url, accessToken) })));
-        for (const outcome of outcomes) {
-          if (outcome.status === 'fulfilled') {
-            succeeded++;
-            count += outcome.value.length;
-            events.push(...outcome.value.map(event => ({ eventSource: 'outlook-mail-metadata', workEvent: event })));
-          } else failed++;
-        }
-      }
-      console.log('[OutlookMail] Coverage: ' + succeeded + '/' + users.length + ' mailboxes; ' + failed + ' failed; ' + count + ' metadata events');
-    } catch {
-      console.warn('[OutlookMail] Collection failed; calendar and Teams sync retained');
-    }
-    return events;
-  }
-
-  async fetchCalendarAndTeamsEvents(orgId, accessToken, since, until) {
     const org = await Organization.findById(orgId).lean();
     const scope = org.integrations?.microsoft?.scope || 'outlook';
     this.lastFetchSummary = { sources: {} };
@@ -1236,7 +1204,6 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
 
     return rawEvents
       .map((event) => {
-        if (event.eventSource === 'outlook-mail-metadata') return event.workEvent;
         if (event.eventSource === 'outlook') {
           const start = parseDateTime(event.start?.dateTime);
           const end = parseDateTime(event.end?.dateTime);

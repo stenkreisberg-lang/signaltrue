@@ -533,6 +533,34 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
               </details>
             </div>
           )}
+          {!!results.mail?.length && (
+            <section className="rounded-lg border border-slate-200 bg-white p-3">
+              <h3 className="font-bold">
+                {t('Outlook · last complete week', 'Outlook · viimane täisnädal')}
+              </h3>
+              {!executive && <p>{t('Team excluding managers', 'Tiim ilma juhtideta')}</p>}
+              {results.mail.map((m) => (
+                <p key={m.key}>
+                  {
+                    {
+                      email_sent: t('Sent', 'Saadetud'),
+                      email_received: t('Received', 'Saabunud'),
+                      email_after_hours: t(
+                        'After-hours share of sent mail',
+                        'Töövälisel ajal saadetud kirjade osakaal'
+                      ),
+                      email_weekend: t('Weekend sends', 'Nädalavahetusel saadetud kirjad'),
+                      email_external: t(
+                        'External share of sent mail',
+                        'Välisaadressile saadetud kirjade osakaal'
+                      ),
+                    }[m.key]
+                  }
+                  : {m.current == null ? noData : format(m.current) + (m.unit === '%' ? '%' : '')}
+                </p>
+              ))}
+            </section>
+          )}
           <p className="text-sm text-slate-600">
             {t(
               'Weeks use the current team roster. Missing or hidden data is not zero. Calendar entries show planned time, not hours worked or performance.',

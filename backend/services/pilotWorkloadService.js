@@ -1,3 +1,4 @@
+import {readMailSeries} from './outlookMailEvidence.js';
 import Organization from '../models/organizationModel.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
@@ -27,10 +28,10 @@ export async function pilotWorkloadConfig(orgId) {
   };
 }
 
-export async function workloadRoster(orgId) {
+export async function workloadRoster(orgId,domain) {
   const [people, teams] = await Promise.all([
     User.find({ orgId, accountStatus: { $in: ['active', 'pending'] } })
-      .select('_id teamId')
+      .select('_id teamId email role externalIds.microsoftUserId')
       .lean(),
     Team.find({
       orgId,
@@ -42,9 +43,10 @@ export async function workloadRoster(orgId) {
       .select('structure.managerUserId')
       .lean(),
   ]);
-  const ids = new Set(people.map((p) => asId(p._id)));
+  const eligible=people.filter(p=>!domain || !p.email || String(p.email).toLowerCase().endsWith('@'+domain.toLowerCase()));
+  const ids = new Set(eligible.map((p) => asId(p._id)));
   return {
-    people,
+    people:eligible,
     managerIds: new Set(
       teams.map((t) => asId(t.structure.managerUserId)).filter((id) => ids.has(id))
     ),
@@ -323,5 +325,7 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
       discardedRows: discardedLongEntries,
     });
   }
-  return { periodStart, periodEnd, timezone: config.timezone, ...history };
+  const mail=await readMailSeries(orgId,{weeks,teamId:scope?.team?._id,excludeManagers:!!scope,
+    memberIds:relevant.filter(p=>!scope||asId(p._id)!==own).map(p=>p._id)});
+  return { periodStart, periodEnd, timezone: config.timezone, ...history,...(mail.length?{mail}:{}) };
 }

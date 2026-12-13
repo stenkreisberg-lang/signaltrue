@@ -22,7 +22,7 @@ export function renderWorkPatternBrief28Email(
   const fin = (end) => new Date(+new Date(end) - 1);
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const fmt = (v, unit) =>
-    Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : ' h') : '—';
+    Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : unit==='count'?'':' h') : '—';
   const organization = clientWorkPatternGroup(
     report.groups.find((group) => group.key === 'organisation') || report.groups[0],
     report.locale
@@ -46,22 +46,17 @@ export function renderWorkPatternBrief28Email(
     const max = Math.max(1, ...metric.points.map((item) => item.value).filter(Number.isFinite));
     const width = Math.max(2, Math.round((34 * point.value) / max));
     return (
-      '<br><span aria-hidden="true" style="display:inline-block;height:3px;width:' +
-      width +
-      'px;background:' +
-      '#236caa' +
-      ';"></span>'
+      '<table role="presentation" align="right" style="width:'+width+'px;margin-left:auto;" width="'+width+'" cellpadding="0" cellspacing="0"><tr><td bgcolor="#236caa" height="4" style="height:4px;line-height:4px;font-size:1px;background-color:#236caa">&nbsp;</td></tr></table>'
     );
   };
   const last = organization.metrics[0].points;
   const rows = organization.metrics
     .map(
       (m) =>
-        '<tr>' +
+        '<tr><td colspan="5" style="padding:12px 4px 1px;color:#182b38;font-size:13px;font-weight:bold;">'+
+        esc(labels[m.key][et ? 0 : 1])+'</td></tr><tr>' +
         cell(
-          '<strong>' +
-            esc(labels[m.key][et ? 0 : 1]) +
-            '</strong><br><span style="font-size:11px;color:#516773;">' +
+          '<span style="font-size:12px;color:#516773;">' +
             (m.sources.length
               ? esc(m.sources.join(' / ') + ' · ' + m.contributors + '/' + m.population)
               : '') +
@@ -82,7 +77,7 @@ export function renderWorkPatternBrief28Email(
                 ';">' +
                 esc(fmt(point.value, m.unit)) +
                 '</span>' +
-                bar(point, m),
+                '<br>'+bar(point, m),
               'text-align:right;white-space:nowrap;'
             )
           )
@@ -106,13 +101,13 @@ export function renderWorkPatternBrief28Email(
   const html =
     '<!doctype html><html lang="' +
     (et ? 'et' : 'en') +
-    '"><body style="margin:0;background:#f5f8fa;color:#182b38;font-family:Arial,sans-serif;">' +
+    '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f5f8fa;color:#182b38;font-family:Arial,sans-serif;">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:12px 6px;">' +
     '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:620px;background:#fff;">' +
     '<tr><td style="padding:17px;background:#074257;color:white;"><strong>SIGNALTRUE</strong> · ' +
     esc(t('NÄDALAARUANNE', 'WEEKLY REPORT')) +
     '</td></tr>' +
-    '<tr><td style="padding:16px;"><h1 style="font-size:22px;margin:0 0 8px;">' +
+    '<tr><td style="padding:14px;color:#182b38;background-color:#ffffff;"><h1 style="font-size:22px;margin:0 0 8px;">' +
     esc(t('Viimased neli nädalat', 'Last four weeks')) +
     '</h1><p style="font-size:13px;margin:0 0 12px;">' +
     esc(report.orgName + ' · ' + t('Kogu organisatsioon', 'Whole organization')) +
@@ -162,7 +157,9 @@ export function renderWorkPatternBrief28Email(
     '</tr>' +
     rows +
     '</table>' +
-    '<p style="color:#516773;font-size:11px;">' +
+    '<p style="color:#516773;font-size:12px;">'+
+    esc(t('Koosolekutunnid ja vähemalt 90-minutilised vahed tööajal on esitatud ühe kalendrikasutaja kohta.','Meeting hours and workday gaps of at least 90 minutes are per calendar contributor.'))+
+    '</p><p style="color:#516773;font-size:12px;">' +
     esc(
       t(
         'Kalendriaeg kirjeldab kalendrit, mitte osalemist, keskendumist ega töö tulemuslikkust.',

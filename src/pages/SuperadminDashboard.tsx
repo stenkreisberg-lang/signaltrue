@@ -512,6 +512,14 @@ const SuperadminDashboard: React.FC = () => {
                     >
                       Preview organisation report
                     </button>
+                    {org.integrations?.microsoft && (
+                      <button
+                        onClick={() => navigate('/app/latest-brief?previewOrg=' + org.id)}
+                        style={{ ...styles.button, padding: '4px 8px', fontSize: '12px' }}
+                      >
+                        Check weekly email
+                      </button>
+                    )}
                     {org.pilot?.isActive ? (
                       <button
                         onClick={() => handleRevokePilot(org.id, org.name)}

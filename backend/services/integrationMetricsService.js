@@ -345,7 +345,9 @@ function computeTaskMetrics(events, date) {
 // ============================================================
 
 export function computeEmailMetrics(events, date, workSchedule = {}) {
-  const emailEvents = events.filter((e) => ['gmail', 'microsoft-outlook'].includes(e.source) && ['email_sent', 'email_received'].includes(e.eventType));
+  // Outlook uses separately verified mailbox coverage. Never blend new Outlook
+  // events into the existing Gmail risk baseline.
+  const emailEvents = events.filter((e) => e.source === 'gmail' && ['email_sent','email_received'].includes(e.eventType));
 
   const window7dStart = new Date(date);
   window7dStart.setDate(window7dStart.getDate() - 6);
@@ -354,8 +356,8 @@ export function computeEmailMetrics(events, date, workSchedule = {}) {
   // Volume
   const sentEvents = events7d.filter((e) => e.eventType === 'email_sent');
   const receivedEvents = events7d.filter((e) => e.eventType === 'email_received');
-  const emailSent7d = sentEvents.length;
-  const emailReceived7d = receivedEvents.length;
+  const emailSent7d = events7d.length?sentEvents.length:null;
+  const emailReceived7d = events7d.length?receivedEvents.length:null;
 
   // After-hours
   const afterHoursSent = sentEvents.filter(
@@ -363,14 +365,14 @@ export function computeEmailMetrics(events, date, workSchedule = {}) {
       e.metadata?.isAfterHours === true ||
       (e.metadata?.isAfterHours == null && isOutsideWorkingHours(e.timestamp, workSchedule))
   );
-  const afterHoursSentCount = afterHoursSent.length;
-  const afterHoursSentRatio = emailSent7d > 0 ? afterHoursSentCount / emailSent7d : 0;
+  const afterHoursSentCount = events7d.length?afterHoursSent.length:null;
+  const afterHoursSentRatio = emailSent7d > 0 ? afterHoursSentCount / emailSent7d : null;
 
   // Reply latency
   const replyLatencies = events7d
     .filter((e) => e.metadata?.replyLatencySeconds > 0)
     .map((e) => e.metadata.replyLatencySeconds);
-  const replyLatencyMedian7d = median(replyLatencies) || 0;
+  const replyLatencyMedian7d = replyLatencies.length?median(replyLatencies):null;
 
   // Thread bloat (threads with many replies)
   const threadCounts = {};
@@ -383,7 +385,7 @@ export function computeEmailMetrics(events, date, workSchedule = {}) {
 
   // External email ratio
   const externalEmails = events7d.filter((e) => e.metadata?.isExternal);
-  const externalEmailRatio = events7d.length > 0 ? externalEmails.length / events7d.length : 0;
+  const externalEmailRatio = events7d.length > 0 ? externalEmails.length / events7d.length : null;
 
   return {
     emailSent7d,
@@ -490,8 +492,10 @@ function summarizeMeetingTransitions(meetingStarts) {
     // Equal starts are simultaneous. Place the latest end last, so the next
     // transition cannot depend on the order in which the provider returned rows.
     const sortedMeetings = [...actorMeetings.values()].sort((a, b) => a.start - b.start || a.end - b.end);
+    let busyUntil = +sortedMeetings[0].end;
     for (let i = 1; i < sortedMeetings.length; i++) {
-      const gap = (sortedMeetings[i].start - sortedMeetings[i - 1].end) / (1000 * 60);
+      const gap = (sortedMeetings[i].start - busyUntil) / (1000 * 60);
+      busyUntil = Math.max(busyUntil, +sortedMeetings[i].end);
       if (gap >= 0) gaps.push(gap);
       if (gap >= 0 && gap <= 5) backToBackMeetingBlocks++;
     }

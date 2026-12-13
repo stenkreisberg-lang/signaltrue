@@ -571,15 +571,11 @@ router.post(
         return res.status(404).json({ message: 'Organization not found' });
       }
 
-      // Find best user to impersonate: prefer 'admin' or 'hr_manager', fallback to any user
-      const adminUser =
-        (await User.findOne({
-          orgId: org._id,
-          role: { $in: ['admin', 'hr_manager', 'org_admin'] },
-        }).lean()) || (await User.findOne({ orgId: org._id }).lean());
+      if(org.lifecycleStatus==='retired')return res.status(404).json({message:'Organization unavailable'});
+      const adminUser = await User.findOne({orgId:org._id,accountStatus:'active',role:{$in:['admin','hr_admin']}}).lean();
 
       if (!adminUser) {
-        return res.status(404).json({ message: 'No users found in this organization' });
+        return res.status(404).json({ message: 'No active HR administrator found' });
       }
 
       const jwt = await import('jsonwebtoken');

@@ -1,3 +1,4 @@
+import {sendWeeklyWithRetry} from './weeklyProviderRetry.js';
 import {currentReportRecipients,verifyClaimRecipients} from './reportRecipients.js';
 import WeeklyWorkReview from '../models/weeklyWorkReview.js';
 import nodemailer from 'nodemailer';
@@ -3679,7 +3680,7 @@ export async function sendWeeklyBrief(orgId) {
   if (!org) throw new Error(`Organization ${orgId} not found`);
 
   const issueDate = new Date();
-  const { periodStart } = completedReportingWeek(issueDate, org.settings?.timezone || 'UTC');
+  const { periodStart,periodEnd } = completedReportingWeek(issueDate, org.settings?.timezone || 'UTC');
   const dispatchId = 'weekly:' + String(org._id) + ':' + periodStart.toISOString();
   const priorDispatch = await WeeklyBriefDispatch.findById(dispatchId).lean();
   if (priorDispatch?.status === 'sent') return {
@@ -3693,7 +3694,8 @@ export async function sendWeeklyBrief(orgId) {
     year: 'numeric',
     timeZone: org.settings?.timezone || 'UTC',
   });
-  const subject = `Weekly Intelligence Brief — ${org.name} — ${weekLabel}`;
+  const et=org.settings?.reportLanguage==='et'||(!org.settings?.reportLanguage&&org.settings?.timezone==='Europe/Tallinn');
+  const subject=et?'Nädalaaruanne | '+org.name+' | '+new Date(+periodEnd-1).toLocaleDateString('et-EE',{timeZone:org.settings?.timezone||'UTC'}):'Weekly Intelligence Brief | '+org.name+' | '+weekLabel;
 
 
   // Automated SignalTrue reports are restricted to HR/admin account owners.
@@ -3708,7 +3710,7 @@ export async function sendWeeklyBrief(orgId) {
   }
 
   const { html, attachments, reportId } = await generateClientWeeklyEmail(orgId, {
-    withAssets: true, issueDate,
+    withAssets: true, issueDate:periodEnd,
   });
   const envelope = buildWeeklyBriefEnvelope({ recipients, subject, html });
   try {
@@ -3735,7 +3737,7 @@ export async function sendWeeklyBrief(orgId) {
     console.log('[WeeklyBrief] Sending authorised report for org ' + String(org._id));
     if (process.env.RESEND_API_KEY) {
       const resend = new Resend(process.env.RESEND_API_KEY);
-      const { data, error } = await resend.emails.send({
+      const send = () => resend.emails.send({
         from: 'SignalTrue <brief@signaltrue.ai>',
         to: envelope.to,
         bcc: envelope.bcc,
@@ -3748,9 +3750,8 @@ export async function sendWeeklyBrief(orgId) {
           { name: 'email_type', value: 'weekly-brief' },
           { name: 'org_id', value: String(orgId) },
         ],
-      });
-      if (error) throw new Error('Report email provider returned an error');
-      providerMessageId = data?.id;
+      },{idempotencyKey:dispatchId});
+      providerMessageId=await sendWeeklyWithRetry(send,()=>verifyClaimRecipients(orgId,dispatchId,recipients));
     } else {
       const info = await transporter.sendMail({
         from: process.env.SMTP_FROM || 'noreply@signaltrue.ai',

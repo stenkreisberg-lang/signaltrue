@@ -161,6 +161,16 @@ test('one archived report is used by delivery and UI, while a different tenant c
       action: 'support_preview_work_pattern_report',
     })
   ).toBe(2);
+  const globalAuth=bearer(master,{orgId:null});
+  const direct=await request(app).get(path).set(globalAuth).expect(200);
+  expect(direct.body).toMatchObject({supportPreview:true,report:{id:snapshot.id}});
+  const previewPath='/api/weekly-brief/work-patterns-28?previewOrg='+orgA.id;
+  await request(app).get(previewPath).set(bearer(alice)).expect(403);
+  const count=await SavedBrief.countDocuments();
+  const live=await request(app).get(previewPath).set(globalAuth).expect(200);
+  expect(live.body.html).toContain('charset="utf-8"');
+  expect(await SavedBrief.countDocuments()).toBe(count);
   await User.updateOne({ _id: master._id }, { $set: { isMasterAdmin: false } });
   await request(app).get(path).set(bearer(alice, claim)).expect(403);
+  await request(app).get(path).set(globalAuth).expect(403);
 });

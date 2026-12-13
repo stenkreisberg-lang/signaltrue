@@ -1,3 +1,4 @@
+import {readMailSeries} from './outlookMailEvidence.js';
 import { createHash } from 'node:crypto';
 import { describeWorkPatternDecision } from './workPatternDecision.js';
 import mongoose from 'mongoose';
@@ -112,6 +113,7 @@ export async function rollingBriefOrg(orgId) {
       [
         'name',
         'settings.rollingWorkPatternBriefEnabled',
+        'domain',
         'settings.timezone',
         'settings.reportLanguage',
         'settings.minTeamSize',
@@ -275,7 +277,7 @@ async function generatePayload(org, reference) {
   };
   const weeks = rollingReportingWeeks(reference, schedule.timezone);
   const minimum = Math.max(2, Number(org.settings?.minTeamSize) || 2);
-  const { people, managerIds } = await workloadRoster(org._id);
+  const { people, managerIds } = await workloadRoster(org._id,org.domain);
   const events = await WorkEvent.find({
     orgId: org._id,
     actorUserId: { $in: people.map((p) => p._id) },
@@ -329,15 +331,30 @@ async function generatePayload(org, reference) {
     return { key: kind, ...series };
   };
   const allIds = people.map((u) => id(u._id));
+  async function mail(members) {
+    return readMailSeries(org._id,{weeks,memberIds:members});
+  }
   // Do not publish a leadership group next to a company total if the remaining
   // group cannot meet the floor. No identifiers leave the aggregation.
   const groups = [aggregate('organisation', allIds)];
+  const email=await mail(allIds);
+  groups[0].metrics.push(...email);
   if (managerIds.size >= minimum && allIds.length - managerIds.size >= minimum) {
     const leadership = aggregate('managers', [...managerIds]);
     const remainder = aggregate(
       'remainder',
       allIds.filter((personId) => !managerIds.has(personId))
     );
+    if(email.length){
+      const leads=await mail([...managerIds]);
+      const others=await mail(allIds.filter(v=>!managerIds.has(v)));
+      // Suppress both subgroups when a component can be recovered by subtraction.
+      for(let i=0;i<leads.length;i++){
+        if(!others[i]||[leads[i],others[i],email[i]].some(m=>m.points.some(p=>p.value==null)))continue;
+        leadership.metrics.push({...leads[i],baseline:null});
+        remainder.metrics.push(others[i]);
+      }
+    }
     leadership.metrics = leadership.metrics.map((metric, i) => {
       const guard = remainder.metrics[i];
       const { meetingBreakdown: _hiddenBreakdown, ...visibleMetric } = metric;
@@ -577,14 +594,16 @@ export async function getSavedRollingBrief(org, reportId = null, options = {}) {
   return readBrief(org, await SavedBrief.findOne(filter).sort({ periodEnd: -1 }).lean(), options);
 }
 
+export async function previewRollingBrief(org,reference) {
+  const {payload,calendarExclusions}=await generatePayload(org,reference);
+  return serialize({_id:reportKey(org,payload.periodEnd),payload,calendarExclusions},null,{includeCalendarDiagnostics:true});
+}
+function reportKey(org,end){
+  return new mongoose.Types.ObjectId(createHash('sha256').update(id(org._id) + ':' + end.toISOString()).digest('hex').slice(0,24));
+}
 export async function saveRollingBrief(org, reference = new Date(), options = {}) {
   const [week] = rollingReportingWeeks(reference, org.settings?.timezone || 'UTC', 1);
-  const stableId = new mongoose.Types.ObjectId(
-    createHash('sha256')
-      .update(id(org._id) + ':' + week.end.toISOString())
-      .digest('hex')
-      .slice(0, 24)
-  );
+  const stableId = reportKey(org,week.end);
   const query = { _id: stableId, orgId: org._id, periodEnd: week.end };
   const existing = await SavedBrief.findOne({ orgId: org._id, periodEnd: week.end }).lean();
   if (existing) return readBrief(org, existing, options);
