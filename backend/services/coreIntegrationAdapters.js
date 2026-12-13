@@ -42,13 +42,15 @@ export async function fetchGraphCollection(
 
       const transient = response.status === 429 || response.status >= 500;
       if (!transient || attempt === maxRetries) break;
-      const retryAfter = Number(response.headers?.get?.('retry-after'));
-      const delayMs = Math.min(
-        maxRetryDelayMs,
-        Number.isFinite(retryAfter) && retryAfter >= 0
-          ? retryAfter * 1000
-          : baseRetryDelayMs * 2 ** attempt
-      );
+      // An absent Retry-After header is null. Number(null) would immediately
+      // repeat a throttled request. Respect long server delays by deferring.
+      const retryAfter = response.headers?.get?.('retry-after');
+      const delayMs = retryAfter == null || retryAfter === ''
+        ? baseRetryDelayMs * 2 ** attempt
+        : /^\d+$/.test(retryAfter)
+          ? Number(retryAfter) * 1000
+          : Date.parse(retryAfter) - Date.now();
+      if (!Number.isFinite(delayMs) || delayMs > maxRetryDelayMs) break;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     if (!response.ok) {
@@ -859,7 +861,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       if (!msId) continue;
       try {
         const url = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(msId)}/calendarview?startDateTime=${encodeURIComponent(since.toISOString())}&endDateTime=${encodeURIComponent(until.toISOString())}&${select}`;
-        const calendarEvents = await fetchGraphCollection(url, appToken);
+        const calendarEvents = await fetchGraphCollection(url, appToken, { maxRetries: 3, baseRetryDelayMs: 1000 });
         allEvents.push(
           ...calendarEvents.map((event) => ({
             ...event,
@@ -898,7 +900,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       throw error;
     }
     console.log(
-      `[Microsoft][AppOnly] Calendar coverage: ${successCount}/${orgUsers.length} accessible, ${unavailableCount} unavailable, ${permissionDeniedCount + otherFailureCount} failed`
+      `[Microsoft][AppOnly] Calendar coverage: ${successCount}/${orgUsers.length} accessible, ${unavailableCount} unavailable, ${permissionDeniedCount + transientFailureCount + otherFailureCount} failed`
     );
     return allEvents;
   }

@@ -114,6 +114,10 @@ export async function rollingBriefOrg(orgId) {
         'name',
         'settings.rollingWorkPatternBriefEnabled',
         'domain',
+        'integrations.microsoft.tenantId',
+        'integrations.microsoft.applicationConsentTenantId',
+        'integrations.microsoft.applicationConsentStatus',
+        'integrations.microsoft.applicationConsentVerifiedAt',
         'settings.timezone',
         'settings.reportLanguage',
         'settings.minTeamSize',
@@ -282,7 +286,7 @@ async function generatePayload(org, reference) {
   };
   const weeks = rollingReportingWeeks(reference, schedule.timezone);
   const minimum = Math.max(2, Number(org.settings?.minTeamSize) || 2);
-  const { people, managerIds } = await workloadRoster(org._id, org.domain);
+  const { people, managerIds } = await workloadRoster(org._id, org);
   const events = await WorkEvent.find({
     orgId: org._id,
     actorUserId: { $in: people.map((p) => p._id) },
