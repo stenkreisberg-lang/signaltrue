@@ -1,3 +1,4 @@
+import { refreshDirectories } from './workloadDirectory.js';
 import { syncApprovedMail } from './outlookMailSync.js';
 /**
  * Integration Sync Scheduler Service
@@ -51,6 +52,8 @@ let microsoftReconciliationInFlight = null;
  * Call this from server.js startup
  */
 export function scheduleIntegrationJobs() {
+  setTimeout(refreshDirectories, 10000).unref();
+  cron.schedule('47 * * * *', refreshDirectories);
   cron.schedule('4-59/5 * * * *', syncApprovedMail);
   console.log('📅 Scheduling integration sync and metric jobs...');
 

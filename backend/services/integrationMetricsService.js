@@ -1,3 +1,4 @@
+import { verifiedActors } from './workloadDirectory.js';
 import WorkEvent from '../models/workEvent.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -39,7 +40,14 @@ export async function computeDailyMetrics(orgId, date = new Date()) {
 
   // Get all teams for this org
   const teams = await Team.find({ orgId }).lean();
-  const organization = await Organization.findById(orgId).select('settings').lean();
+  const organization = await Organization.findById(orgId).select(
+    'domain lifecycleStatus settings integrations.microsoft.tenantId integrations.microsoft.applicationConsentTenantId integrations.microsoft.applicationConsentVerifiedAt integrations.microsoft.applicationConsentStatus'
+  ).lean();
+  const verified = await verifiedActors(organization);
+  const actorScope = verified ? { $or: [
+    {source: {$nin:['microsoft-teams','microsoft-outlook']}},
+    {actorUserId: {$in:verified}},
+  ] } : {};
   const orgWorkSchedule = {
     timezone: organization?.settings?.timezone || 'UTC',
     workdayStart: organization?.settings?.workdayStart || '09:00',
@@ -53,12 +61,12 @@ export async function computeDailyMetrics(orgId, date = new Date()) {
     startOfDay,
     endOfDay,
     dataCoverage,
-    orgWorkSchedule
+    orgWorkSchedule, actorScope
   );
 
   // Compute team-level metrics
   for (const team of teams) {
-    await computeTeamMetrics(orgId, team, normalizedDate, startOfDay, endOfDay, dataCoverage, orgWorkSchedule);
+    await computeTeamMetrics(orgId, team, normalizedDate, startOfDay, endOfDay, dataCoverage, orgWorkSchedule, actorScope);
   }
 
   console.log(`Daily metrics computation complete for org ${orgId}`);
@@ -75,13 +83,14 @@ export function resolveTeamWorkSchedule(team = {}, orgWorkSchedule = {}) {
   };
 }
 
-async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataCoverage, orgWorkSchedule) {
+async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataCoverage, orgWorkSchedule, actorScope) {
   const teamId = team._id;
   // Get events for this team in the date range (7-day window for rolling metrics)
   const window7dStart = new Date(date);
   window7dStart.setDate(window7dStart.getDate() - 6);
 
   const events = await WorkEvent.find({
+    ...actorScope,
     orgId,
     teamId,
     timestamp: { $gte: window7dStart, $lt: endOfDay },
@@ -166,11 +175,12 @@ async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataC
 /**
  * Compute org-level aggregate metrics
  */
-async function computeOrgMetrics(orgId, date, startOfDay, endOfDay, dataCoverage, workSchedule) {
+async function computeOrgMetrics(orgId, date, startOfDay, endOfDay, dataCoverage, workSchedule, actorScope) {
   const window7dStart = new Date(date);
   window7dStart.setDate(window7dStart.getDate() - 6);
 
   const events = await WorkEvent.find({
+    ...actorScope,
     orgId,
     timestamp: { $gte: window7dStart, $lt: endOfDay },
   }).lean();

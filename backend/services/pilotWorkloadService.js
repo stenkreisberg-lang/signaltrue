@@ -1,3 +1,4 @@
+import { verifiedActors, pilotDirectoryFields } from './workloadDirectory.js';
 import {readMailSeries} from './outlookMailEvidence.js';
 import Organization from '../models/organizationModel.js';
 import Team from '../models/team.js';
@@ -28,7 +29,11 @@ export async function pilotWorkloadConfig(orgId) {
   };
 }
 
-export async function workloadRoster(orgId,domain) {
+export async function workloadRoster(orgId, suppliedOrg) {
+  const org = suppliedOrg || await Organization.findById(orgId).select(pilotDirectoryFields).lean();
+  const domain = org?.domain;
+  const members = await verifiedActors(org);
+  const allow = members && new Set(members.map(asId));
   const [people, teams] = await Promise.all([
     User.find({ orgId, accountStatus: { $in: ['active', 'pending'] } })
       .select('_id teamId email role externalIds.microsoftUserId')
@@ -43,7 +48,9 @@ export async function workloadRoster(orgId,domain) {
       .select('structure.managerUserId')
       .lean(),
   ]);
-  const eligible=people.filter(p=>!domain || !p.email || String(p.email).toLowerCase().endsWith('@'+domain.toLowerCase()));
+  const eligible = people.filter(p => allow
+    ? allow.has(asId(p._id))
+    : !domain || !p.email || String(p.email).toLowerCase().endsWith('@'+domain.toLowerCase()));
   const ids = new Set(eligible.map((p) => asId(p._id)));
   return {
     people:eligible,
