@@ -344,8 +344,8 @@ function computeTaskMetrics(events, date) {
 // EMAIL METRICS (Gmail)
 // ============================================================
 
-function computeEmailMetrics(events, date, workSchedule = {}) {
-  const emailEvents = events.filter((e) => e.source === 'gmail');
+export function computeEmailMetrics(events, date, workSchedule = {}) {
+  const emailEvents = events.filter((e) => ['gmail', 'microsoft-outlook'].includes(e.source) && ['email_sent', 'email_received'].includes(e.eventType));
 
   const window7dStart = new Date(date);
   window7dStart.setDate(window7dStart.getDate() - 6);
