@@ -1,92 +1,243 @@
-import {test,expect,jest} from '@jest/globals';
-import {canCollectOutlookMail,applicationRoles,mailActivation,eligibleMailboxes,graphPages,collectOutlookMailboxMetadata} from '../services/outlookMailboxMetadata.js';
-import {mailWindows} from '../services/outlookMailSync.js';
-import {mailEvidence} from '../services/outlookMailEvidence.js';
-import {computeMeetingMetrics} from '../services/integrationMetricsService.js';
-import {sendWeeklyWithRetry} from '../services/weeklyProviderRetry.js';
+import { test, expect, jest } from '@jest/globals';
+import {
+  canCollectOutlookMail,
+  applicationRoles,
+  mailActivation,
+  eligibleMailboxes,
+  graphPages,
+  collectOutlookMailboxMetadata,
+} from '../services/outlookMailboxMetadata.js';
+import { mailWindows } from '../services/outlookMailSync.js';
+import { mailEvidence } from '../services/outlookMailEvidence.js';
+import { computeMeetingMetrics } from '../services/integrationMetricsService.js';
+import { sendWeeklyWithRetry } from '../services/weeklyProviderRetry.js';
 
-const ms={tenantId:'tenant',applicationConsentTenantId:'tenant',scope:'both',applicationConsentVerifiedAt:new Date(),applicationConsentStatus:'connected'};
-const org={_id:'org',domain:'company.test',integrations:{microsoft:ms}};
-const user={_id:'user',name:'Jane Archer',email:'jane.archer@company.test',accountStatus:'pending',teamId:'team',externalIds:{microsoftUserId:'uid'}};
-const entry={id:'uid',accountEnabled:true,userType:'Member',mail:user.email};
-const since=new Date('2026-12-06T22:00Z'),until=new Date('2026-12-13T22:00Z');
-const weeks=[{start:since,end:until}];
-const roles=['Mail.ReadBasic.All','User.Read.All'];
-const token=changes=>'header.'+Buffer.from(JSON.stringify({tid:'tenant',appid:'app',aud:'https://graph.microsoft.com',exp:2100000000,roles,...changes})).toString('base64url')+'.signed';
-test('requires tenant-bound opt in, current status, token identity and the exact application grant',()=>{
- expect(mailActivation(org,'org:tenant:90')).toBe(90);
- expect(mailActivation(org,'org:tenant:28')).toBe(28);
- for(const config of ['org','org:other:90','other:tenant:90',''])expect(mailActivation(org,config)).toBe(0);
- expect(mailActivation({...org,lifecycleStatus:'retired'},'org:tenant:90')).toBe(0);
- expect(canCollectOutlookMail(false,roles)).toBe(false);
- expect(canCollectOutlookMail(true,['Calendars.Read','Mail.ReadBasic'])).toBe(false);
- expect(canCollectOutlookMail(true,applicationRoles(token({}),'tenant','app'))).toBe(true);
- for(const claims of [{tid:'wrong'},{appid:'wrong'},{aud:'wrong'},{exp:1},{scp:'Mail.Read'}])expect(applicationRoles(token(claims),'tenant','app')).toEqual([]);
+const ms = {
+  tenantId: 'tenant',
+  applicationConsentTenantId: 'tenant',
+  scope: 'both',
+  applicationConsentVerifiedAt: new Date(),
+  applicationConsentStatus: 'connected',
+};
+const org = { _id: 'org', domain: 'company.test', integrations: { microsoft: ms } };
+const user = {
+  _id: 'user',
+  name: 'Jane Archer',
+  email: 'jane.archer@company.test',
+  accountStatus: 'pending',
+  teamId: 'team',
+  externalIds: { microsoftUserId: 'uid' },
+};
+const entry = { id: 'uid', accountEnabled: true, userType: 'Member', mail: user.email };
+const since = new Date('2026-12-06T22:00Z'),
+  until = new Date('2026-12-13T22:00Z');
+const weeks = [{ start: since, end: until }];
+const roles = ['Mail.ReadBasic.All', 'User.Read.All'];
+const token = (changes) =>
+  'header.' +
+  Buffer.from(
+    JSON.stringify({
+      tid: 'tenant',
+      appid: 'app',
+      aud: 'https://graph.microsoft.com',
+      exp: 2100000000,
+      roles,
+      ...changes,
+    })
+  ).toString('base64url') +
+  '.signed';
+test('requires tenant-bound opt in, current status, token identity and the exact application grant', () => {
+  expect(mailActivation(org, 'org:tenant:90')).toBe(90);
+  expect(mailActivation(org, 'org:tenant:28')).toBe(28);
+  for (const config of ['org', 'org:other:90', 'other:tenant:90', ''])
+    expect(mailActivation(org, config)).toBe(0);
+  expect(mailActivation({ ...org, lifecycleStatus: 'retired' }, 'org:tenant:90')).toBe(0);
+  expect(canCollectOutlookMail(false, roles)).toBe(false);
+  expect(canCollectOutlookMail(true, ['Calendars.Read', 'Mail.ReadBasic'])).toBe(false);
+  expect(canCollectOutlookMail(true, applicationRoles(token({}), 'tenant', 'app'))).toBe(true);
+  for (const claims of [
+    { tid: 'wrong' },
+    { appid: 'wrong' },
+    { aud: 'wrong' },
+    { exp: 1 },
+    { scp: 'Mail.Read' },
+  ])
+    expect(applicationRoles(token(claims), 'tenant', 'app')).toEqual([]);
 });
-test('filters disabled, inactive, service, guest and ambiguous directory identities',()=>{
- const eligible=(updates,extra={})=>eligibleMailboxes([{...user,...updates}],[{...entry,...extra}],org.domain);
- expect(eligible({})).toHaveLength(1);
- expect(eligible({accountStatus:'inactive'})).toHaveLength(0);
- for(const extra of [{userType:'Guest'},{employeeType:'Service'},{accountEnabled:false},{mail:'other@example.org'}])expect(eligible({},extra)).toHaveLength(0);
- expect(eligibleMailboxes([user,{...user,_id:'two'}],[entry],org.domain)).toEqual([]);
+test('filters disabled, inactive, service, guest and ambiguous directory identities', () => {
+  const eligible = (updates, extra = {}) =>
+    eligibleMailboxes([{ ...user, ...updates }], [{ ...entry, ...extra }], org.domain);
+  expect(eligible({})).toHaveLength(1);
+  expect(eligible({ accountStatus: 'inactive' })).toHaveLength(0);
+  for (const extra of [
+    { userType: 'Guest' },
+    { employeeType: 'Service' },
+    { accountEnabled: false },
+    { mail: 'other@example.org' },
+  ])
+    expect(eligible({}, extra)).toHaveLength(0);
+  expect(eligibleMailboxes([user, { ...user, _id: 'two' }], [entry], org.domain)).toEqual([]);
 });
-test('immutable paged reads honour Retry-After, reject redirected tokens and fail closed on partial pages',async()=>{
- const url='https://graph.microsoft.com/v1.0/users/u/messages?$select=id';
- const sleep=jest.fn(),ok=next=>({ok:true,json:async()=>({value:[{}],'@odata.nextLink':next})});
- const request=jest.fn().mockResolvedValueOnce({status:429,headers:{get:()=> '3'}}).mockResolvedValueOnce(ok(url+'&$skip=1')).mockResolvedValueOnce(ok());
- expect(await graphPages(url,'fake',{request,sleep})).toHaveLength(2);
- expect(sleep).toHaveBeenCalledWith(3000);
- for(const [,o] of request.mock.calls)expect(o.headers.Prefer).toBe('IdType="ImmutableId"');
- await expect(graphPages(url,'fake',{request:async()=>ok('https://example.org')})).rejects.toThrow();
- await expect(graphPages(url,'fake',{request:async()=>ok(url+'&$skip=1'),maxPages:1})).rejects.toThrow();
+test('immutable paged reads honour Retry-After, reject redirected tokens and fail closed on partial pages', async () => {
+  const url = 'https://graph.microsoft.com/v1.0/users/u/messages?$select=id';
+  const sleep = jest.fn(),
+    ok = (next) => ({ ok: true, json: async () => ({ value: [{}], '@odata.nextLink': next }) });
+  const request = jest
+    .fn()
+    .mockResolvedValueOnce({ status: 429, headers: { get: () => '3' } })
+    .mockResolvedValueOnce(ok(url + '&$skip=1'))
+    .mockResolvedValueOnce(ok());
+  expect(await graphPages(url, 'fake', { request, sleep })).toHaveLength(2);
+  expect(sleep).toHaveBeenCalledWith(3000);
+  for (const [, o] of request.mock.calls) expect(o.headers.Prefer).toBe('IdType="ImmutableId"');
+  await expect(
+    graphPages(url, 'fake', { request: async () => ok('https://example.org') })
+  ).rejects.toThrow();
+  await expect(
+    graphPages(url, 'fake', { request: async () => ok(url + '&$skip=1'), maxPages: 1 })
+  ).rejects.toThrow();
 });
-test('mailbox-wide projection de-duplicates moved messages, skips drafts and half-open boundary and strips sensitive fields',async()=>{
- const address=a=>({emailAddress:{address:a}}),owner=address(user.email),outside=address('elsewhere@other.test');
- const result=await collectOutlookMailboxMetadata({orgId:'org',tenantHash:'hash',user,addresses:[user.email],domain:org.domain,since,until,fetchCollection:async raw=>{
-  const url=new URL(raw);
-  expect(url.pathname).toBe('/v1.0/users/uid/messages');
-  expect(url.searchParams.get('$select')).not.toMatch(/subject|body|attach|header|preview/i);
-  const sent=url.searchParams.get('$filter').startsWith('sent');
-  const field=sent?'sentDateTime':'receivedDateTime';
-  const base={id:'sensitive',conversationId:'sensitive-thread',internetMessageId:'sensitive-internet',subject:'sensitive',body:'sensitive',from:sent?owner:outside,toRecipients:[outside],isDraft:false,[field]:since.toISOString()};
-  return [base,{...base,id:'moved'},{...base,isDraft:true,internetMessageId:'draft'},{...base,[field]:until.toISOString(),internetMessageId:'boundary'}];
- }});
- expect(result.map(r=>r.eventType)).toEqual(['email_sent','email_received']);
- expect(result[0].isExternal).toBe(true);
- expect(result[0].messageIdHash).toMatch(/^[a-f0-9]{64}$/);
- expect(JSON.stringify(result)).not.toMatch(/sensitive|@|moved|replyLatency/);
+test('mailbox-wide projection de-duplicates moved messages, skips drafts and half-open boundary and strips sensitive fields', async () => {
+  const address = (a) => ({ emailAddress: { address: a } }),
+    owner = address(user.email),
+    outside = address('elsewhere@other.test');
+  const result = await collectOutlookMailboxMetadata({
+    orgId: 'org',
+    tenantHash: 'hash',
+    user,
+    addresses: [user.email],
+    domain: org.domain,
+    since,
+    until,
+    fetchCollection: async (raw) => {
+      const url = new URL(raw);
+      expect(url.pathname).toBe('/v1.0/users/uid/messages');
+      expect(url.searchParams.get('$select')).not.toMatch(/subject|body|attach|header|preview/i);
+      const sent = url.searchParams.get('$filter').startsWith('sent');
+      const field = sent ? 'sentDateTime' : 'receivedDateTime';
+      const base = {
+        id: 'sensitive',
+        conversationId: 'sensitive-thread',
+        internetMessageId: 'sensitive-internet',
+        subject: 'sensitive',
+        body: 'sensitive',
+        from: sent ? owner : outside,
+        toRecipients: [outside],
+        isDraft: false,
+        [field]: since.toISOString(),
+      };
+      return [
+        base,
+        { ...base, id: 'moved' },
+        { ...base, isDraft: true, internetMessageId: 'draft' },
+        { ...base, [field]: until.toISOString(), internetMessageId: 'boundary' },
+      ];
+    },
+  });
+  expect(result.map((r) => r.eventType)).toEqual(['email_sent', 'email_received']);
+  expect(result[0].isExternal).toBe(true);
+  expect(result[0].messageIdHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(result)).not.toMatch(/sensitive|@|moved|replyLatency/);
 });
-test('90 days of contiguous backfill with bounded ranges and live overlap',()=>{
- let state;
- for(let i=0;i<32;i++){
-  const now=new Date(+until+i*300000);
-  state=mailWindows(state,now,90);
-  expect(state.ranges.every(([a,b])=>b-a<=3*86400000+3600000)).toBe(true);
-  expect(state.until).toEqual(now);
- }
- expect(state.until-state.from).toBe(90*86400000);
+test('90 days of contiguous backfill with bounded ranges and live overlap', () => {
+  let state;
+  for (let i = 0; i < 32; i++) {
+    const now = new Date(+until + i * 300000);
+    state = mailWindows(state, now, 90);
+    expect(state.ranges.every(([a, b]) => b - a <= 3 * 86400000 + 3600000)).toBe(true);
+    expect(state.until).toEqual(now);
+  }
+  expect(state.until - state.from).toBe(90 * 86400000);
 });
-test('counts measured zeros, after hours, weekends and external shares with privacy and cohort guards',()=>{
- const cursors=['a','b'].map(actorUserId=>({actorUserId,teamId:'t',eligible:true,from:since,until}));
- const events=cursors.flatMap(({actorUserId})=>['2026-12-07T07:00Z','2026-12-07T15:00Z','2026-12-12T12:00Z'].map((time,i)=>({_id:actorUserId+i,teamId:'t',actorUserId,eventType:'email_sent',timestamp:new Date(time),isExternal:i===1})));
- const input={events:[...events,events[0]],cursors,weeks,population:2,schedule:{timezone:'Europe/Tallinn',workdayStart:'09:00',workdayEnd:'17:00'}};
- const evidence=mailEvidence(input);
- expect(evidence.map(m=>m.current)).toEqual([6,0,66.7,2,33.3]);
- expect(mailEvidence({...input,cursors:cursors.slice(1)}).every(m=>m.current==null)).toBe(true);
- expect(mailEvidence({...input,events:events.slice(1)})[2].current).toBeNull();
- const prior={start:new Date(+since-604800000),end:since};
- expect(mailEvidence({...input,weeks:[prior,...weeks]})[0].previous).toBeNull();
- expect(JSON.stringify(evidence)).not.toMatch(/actorUserId|signature|teamId/);
+test('counts measured zeros, after hours, weekends and external shares with privacy and cohort guards', () => {
+  const cursors = ['a', 'b'].map((actorUserId) => ({
+    actorUserId,
+    teamId: 't',
+    eligible: true,
+    from: since,
+    until,
+  }));
+  const events = cursors.flatMap(({ actorUserId }) =>
+    ['2026-12-07T07:00Z', '2026-12-07T15:00Z', '2026-12-12T12:00Z'].map((time, i) => ({
+      _id: actorUserId + i,
+      teamId: 't',
+      actorUserId,
+      eventType: 'email_sent',
+      timestamp: new Date(time),
+      isExternal: i === 1,
+    }))
+  );
+  const input = {
+    events: [...events, events[0]],
+    cursors,
+    weeks,
+    population: 2,
+    schedule: { timezone: 'Europe/Tallinn', workdayStart: '09:00', workdayEnd: '17:00' },
+  };
+  const evidence = mailEvidence(input);
+  expect(evidence.map((m) => m.current)).toEqual([6, 0, 66.7, 2, 33.3]);
+  expect(
+    mailEvidence({ ...input, cursors: cursors.slice(1) }).every((m) => m.current == null)
+  ).toBe(true);
+  expect(mailEvidence({ ...input, events: events.slice(1) })[2].current).toBeNull();
+  const prior = { start: new Date(+since - 604800000), end: since };
+  expect(mailEvidence({ ...input, weeks: [prior, ...weeks] })[0].previous).toBeNull();
+  expect(JSON.stringify(evidence)).not.toMatch(/actorUserId|signature|teamId/);
 });
-test('overlapping meetings use the end of the entire busy interval',()=>{
- const events=[[9,12],[10,11],[11,12],[12,13]].map(([a,b],i)=>({eventType:'meeting',source:'microsoft-outlook',actorUserId:'a',timestamp:since,metadata:{meetingInstanceIdHash:String(i),startTime:new Date(+since+a*3600000),endTime:new Date(+since+b*3600000)}}));
- expect(computeMeetingMetrics(events,since).backToBackMeetingBlocks).toBe(1);
+test('overlapping meetings use the end of the entire busy interval', () => {
+  const events = [
+    [9, 12],
+    [10, 11],
+    [11, 12],
+    [12, 13],
+  ].map(([a, b], i) => ({
+    eventType: 'meeting',
+    source: 'microsoft-outlook',
+    actorUserId: 'a',
+    timestamp: since,
+    metadata: {
+      meetingInstanceIdHash: String(i),
+      startTime: new Date(+since + a * 3600000),
+      endTime: new Date(+since + b * 3600000),
+    },
+  }));
+  expect(computeMeetingMetrics(events, since).backToBackMeetingBlocks).toBe(1);
 });
-test('retries explicit throttling after revalidation, never an ambiguous send',async()=>{
- const retry=jest.fn(),sleep=jest.fn(),send=jest.fn().mockResolvedValueOnce({error:{name:'rate_limit_exceeded'}}).mockResolvedValueOnce({data:{id:'accepted'}});
- expect(await sendWeeklyWithRetry(send,retry,sleep)).toBe('accepted');
- expect(retry).toHaveBeenCalledTimes(1);
- const ambiguous=jest.fn().mockRejectedValue(new Error('timeout'));
- await expect(sendWeeklyWithRetry(ambiguous,retry,sleep)).rejects.toThrow();
- expect(ambiguous).toHaveBeenCalledTimes(1);
+test('retries explicit throttling after revalidation, never an ambiguous send', async () => {
+  const retry = jest.fn(),
+    sleep = jest.fn(),
+    send = jest
+      .fn()
+      .mockResolvedValueOnce({ error: { name: 'rate_limit_exceeded' } })
+      .mockResolvedValueOnce({ data: { id: 'accepted' } });
+  expect(await sendWeeklyWithRetry(send, retry, sleep)).toBe('accepted');
+  expect(retry).toHaveBeenCalledTimes(1);
+  const ambiguous = jest.fn().mockRejectedValue(new Error('timeout'));
+  await expect(sendWeeklyWithRetry(ambiguous, retry, sleep)).rejects.toThrow();
+  expect(ambiguous).toHaveBeenCalledTimes(1);
+});
+test('a change in contributor identity blocks same-sized weekly comparisons', () => {
+  const prior = { start: new Date(+since - 604800000), end: since };
+  const cursors = ['a', 'b', 'c'].map((actorUserId) => ({
+    actorUserId,
+    teamId: 't',
+    eligible: true,
+    from: prior.start,
+    until,
+  }));
+  const events = ['a', 'b', 'b', 'c'].map((actorUserId, i) => ({
+    _id: String(i),
+    actorUserId,
+    teamId: 't',
+    eventType: 'email_sent',
+    timestamp: i < 2 ? prior.start : since,
+  }));
+  const [sent] = mailEvidence({ events, cursors, weeks: [prior, ...weeks], population: 3 });
+  expect(sent).toMatchObject({
+    current: 2,
+    previous: null,
+    baseline: null,
+    status: 'different_coverage',
+  });
+  expect(sent.points.at(-1).continuous).toBe(false);
 });

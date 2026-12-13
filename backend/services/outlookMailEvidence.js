@@ -62,7 +62,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
       return {
         value: hidden ? null : value,
         contributors: people.length,
-        signature: JSON.stringify([[...owners].sort(), people]),
+        signature: JSON.stringify([[...owners].sort(), people, subset ? unique([...subset]) : []]),
       };
     }
     function part(value, base, subset) {
@@ -109,14 +109,12 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
           : previous == null
             ? 'different_coverage'
             : 'comparable',
-      points: samples
-        .slice(-4)
-        .map((s, i, all) => ({
-          start: s.start,
-          end: s.end,
-          value: s[key].value,
-          continuous: i > 0 && comparable(s[key], all[i - 1][key]),
-        })),
+      points: samples.slice(-4).map((s, i, all) => ({
+        start: s.start,
+        end: s.end,
+        value: s[key].value,
+        continuous: i > 0 && comparable(s[key], all[i - 1][key]),
+      })),
     };
   });
 }

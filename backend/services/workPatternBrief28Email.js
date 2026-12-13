@@ -22,7 +22,9 @@ export function renderWorkPatternBrief28Email(
   const fin = (end) => new Date(+new Date(end) - 1);
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const fmt = (v, unit) =>
-    Number.isFinite(v) ? number.format(v) + (unit === '%' ? '%' : unit==='count'?'':' h') : '—';
+    Number.isFinite(v)
+      ? number.format(v) + (unit === '%' ? '%' : unit === 'count' ? '' : ' h')
+      : '—';
   const organization = clientWorkPatternGroup(
     report.groups.find((group) => group.key === 'organisation') || report.groups[0],
     report.locale
@@ -46,15 +48,20 @@ export function renderWorkPatternBrief28Email(
     const max = Math.max(1, ...metric.points.map((item) => item.value).filter(Number.isFinite));
     const width = Math.max(2, Math.round((34 * point.value) / max));
     return (
-      '<table role="presentation" align="right" style="width:'+width+'px;margin-left:auto;" width="'+width+'" cellpadding="0" cellspacing="0"><tr><td bgcolor="#236caa" height="4" style="height:4px;line-height:4px;font-size:1px;background-color:#236caa">&nbsp;</td></tr></table>'
+      '<table role="presentation" align="right" style="width:' +
+      width +
+      'px;margin-left:auto;" width="' +
+      width +
+      '" cellpadding="0" cellspacing="0"><tr><td bgcolor="#236caa" height="4" style="height:4px;line-height:4px;font-size:1px;background-color:#236caa">&nbsp;</td></tr></table>'
     );
   };
   const last = organization.metrics[0].points;
   const rows = organization.metrics
     .map(
       (m) =>
-        '<tr><td colspan="5" style="padding:12px 4px 1px;color:#182b38;font-size:13px;font-weight:bold;">'+
-        esc(labels[m.key][et ? 0 : 1])+'</td></tr><tr>' +
+        '<tr><td colspan="5" style="padding:12px 4px 1px;color:#182b38;font-size:13px;font-weight:bold;">' +
+        esc(labels[m.key][et ? 0 : 1]) +
+        '</td></tr><tr>' +
         cell(
           '<span style="font-size:12px;color:#516773;">' +
             (m.sources.length
@@ -64,7 +71,9 @@ export function renderWorkPatternBrief28Email(
             (m.baseline == null
               ? ''
               : '<br><span style="font-size:11px;color:#516773;">' +
-                esc(t('Oma võrdlus: ', 'Own baseline: ') + fmt(m.baseline, m.unit)) +
+                esc(t('Oma võrdlus', 'Own baseline')) +
+                '<br>' +
+                esc(fmt(m.baseline, m.unit)) +
                 '</span>')
         ) +
         m.points
@@ -77,7 +86,8 @@ export function renderWorkPatternBrief28Email(
                 ';">' +
                 esc(fmt(point.value, m.unit)) +
                 '</span>' +
-                '<br>'+bar(point, m),
+                '<br>' +
+                bar(point, m),
               'text-align:right;white-space:nowrap;'
             )
           )
@@ -157,8 +167,23 @@ export function renderWorkPatternBrief28Email(
     '</tr>' +
     rows +
     '</table>' +
-    '<p style="color:#516773;font-size:12px;">'+
-    esc(t('Koosolekutunnid ja vähemalt 90-minutilised vahed tööajal on esitatud ühe kalendrikasutaja kohta.','Meeting hours and workday gaps of at least 90 minutes are per calendar contributor.'))+
+    (organization.metrics.some((m) => m.key.startsWith('email_'))
+      ? ''
+      : '<p style="color:#516773;font-size:12px;">' +
+        esc(
+          t(
+            'Outlooki e-kirjade kohta andmed puuduvad. Sõnumite näitaja e-kirju ei sisalda.',
+            'Outlook email data is unavailable. Email is excluded from messaging measures.'
+          )
+        ) +
+        '</p>') +
+    '<p style="color:#516773;font-size:12px;">' +
+    esc(
+      t(
+        'Koosolekutunnid ja vähemalt 90-minutilised vahed tööajal on esitatud ühe kalendrikasutaja kohta.',
+        'Meeting hours and workday gaps of at least 90 minutes are per calendar contributor.'
+      )
+    ) +
     '</p><p style="color:#516773;font-size:12px;">' +
     esc(
       t(

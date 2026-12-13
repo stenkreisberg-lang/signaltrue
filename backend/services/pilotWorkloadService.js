@@ -276,6 +276,7 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
   const events = await WorkEvent.find({
     orgId,
     actorUserId: { $in: relevant.map((p) => p._id) },
+    ...(scope?{$and:[{$or:[{teamId:scope.team._id},{actorUserId:viewerId}]}]}:{}),
     timestamp: { $gte: weeks[0].start, $lt: periodEnd },
     $or: [
       { eventType: 'meeting', source: { $in: CALENDAR } },

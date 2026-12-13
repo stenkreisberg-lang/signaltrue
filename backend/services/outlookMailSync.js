@@ -53,8 +53,13 @@ export async function syncMailOrg(
     tenantHash = hash(tenant);
   const token = await getToken(tenant);
   const roles = applicationRoles(token, tenant);
-  if (!canCollectOutlookMail(true, roles) || !roles.includes('User.Read.All'))
+  if (!canCollectOutlookMail(true, roles) || !roles.includes('User.Read.All')) {
+    await MailCursor.updateMany(
+      { orgId, tenantHash, eligible: true },
+      { $set: { eligible: false } }
+    );
     return { status: 'missing_permission' };
+  }
   const policy = await RetentionPolicy.findOne({ orgId }).select('rawEventRetentionDays').lean();
   const retention = Math.min(policy?.rawEventRetentionDays || 90, days);
   const users = await User.find({
@@ -129,17 +134,15 @@ export async function syncMailOrg(
           fetchCollection: (url) => pages(url, token),
         });
         for (let i = 0; i < events.length; i += 100) {
-          const rows = events
-            .slice(i, i + 100)
-            .map((e) => ({
-              updateOne: {
-                filter: { _id: e._id, orgId },
-                update: {
-                  $setOnInsert: { ...e, expiresAt: new Date(+e.timestamp + retention * DAY) },
-                },
-                upsert: true,
+          const rows = events.slice(i, i + 100).map((e) => ({
+            updateOne: {
+              filter: { _id: e._id, orgId },
+              update: {
+                $setOnInsert: { ...e, expiresAt: new Date(+e.timestamp + retention * DAY) },
               },
-            }));
+              upsert: true,
+            },
+          }));
           await MailItem.bulkWrite(rows, { ordered: true });
         }
       }

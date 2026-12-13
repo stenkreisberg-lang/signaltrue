@@ -1,3 +1,4 @@
+import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
 import WeeklyBriefSnapshot from '../models/weeklyBriefSnapshot.js';
 
 function serializeSnapshot(snapshot) {
@@ -25,6 +26,13 @@ export async function upsertWeeklyBriefSnapshot({
   payload,
   generatedAt = new Date(),
 }) {
+  // A startup refresh or a later backfill must never rewrite the source
+  // snapshot associated with a claimed, ambiguous or completed delivery.
+  const key = 'weekly:' + String(orgId) + ':' + new Date(periodStart).toISOString();
+  if (await WeeklyBriefDispatch.exists({ _id: key, orgId })) {
+    const frozen = await WeeklyBriefSnapshot.findOne({ orgId, periodStart }).lean();
+    if (frozen) return serializeSnapshot(frozen);
+  }
   const snapshot = await WeeklyBriefSnapshot.findOneAndUpdate(
     { orgId, periodStart },
     {
