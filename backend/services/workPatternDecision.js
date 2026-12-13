@@ -1,6 +1,8 @@
+import {mailLabels} from './outlookMailEvidence.js';
 const text = (locale, et, en) => (locale === 'et' ? et : en);
 
 export const workPatternLabels = {
+  ...mailLabels,
   meeting_hours: [
     'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
     'Scheduled meeting time per calendar contributor',
@@ -17,7 +19,7 @@ export function describeWorkPatternDecision(group, locale) {
     maximumFractionDigits: 1,
   });
   const fmt = (n, unit) => number.format(n) + (unit === '%' ? '%' : ' h');
-  const metrics = group.metrics || [];
+  const metrics = (group.metrics || []).filter(m=>!m.key.startsWith('email_')||m.key==='email_after_hours');
   const review = group.calendarReview;
   if (Number.isFinite(review?.longestMinutes) && review.longestMinutes > 0) {
     const minutes = Math.round(review.longestMinutes);
@@ -45,7 +47,7 @@ export function describeWorkPatternDecision(group, locale) {
   const comparable = metrics.filter(
     (m) => m.status === 'comparable' && Number.isFinite(m.current) && Number.isFinite(m.previous)
   );
-  const thresholds = { meeting_hours: 1, focus_time: 0.5, after_hours: 2 };
+  const thresholds = { meeting_hours: 1, focus_time: 0.5, after_hours: 2, email_after_hours:2 };
   const ranked = comparable
     .map((m) => ({ ...m, delta: m.current - m.previous }))
     .filter((m) => Math.abs(m.delta) + 1e-8 >= thresholds[m.key])
@@ -74,6 +76,10 @@ export function describeWorkPatternDecision(group, locale) {
           'Tiimijuht proovib koos tiimiga üht ühist koosolekuvaba aega ja vaatab järgmises aruandes, kas pikemaid vahesid tekkis juurde.',
           'The team lead tries one shared meeting-free block and checks next week for longer calendar gaps.'
         ),
+      },
+      email_after_hours: {
+        meaning:t('Suurem osa kirjadest saadeti töövälisel ajal. Saabuvad kirjad ei lähe arvesse.','A larger share of mail was sent outside working hours. Incoming messages are excluded.'),
+        action:t('Leppige kokku, millised kirjad vajavad õhtul vastust. Vaadake osakaal nädala pärast uuesti üle.','Agree which emails need evening replies and review the share next week.')
       },
       after_hours: {
         meaning: t(

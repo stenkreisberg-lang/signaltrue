@@ -1,3 +1,4 @@
+import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
 import { describeManagerMetric, summarizeManagerSeries } from './managerFindings.js';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
@@ -225,6 +226,13 @@ export async function getScopedTeamMeasurements({ orgId, team, now = new Date(),
       const score = s => Math.abs(s.summary.delta) / Math.max(1, s.summary.baseline);
       return score(b) - score(a);
     }).slice(0,3).map(s=>({...s.summary,label:s.label,unit:s.unit,question:s.question}));
+  const mail = await readMailSeries(orgId,{teamId,now,excludeManagers:true});
+  for(const metric of mail){
+    trendSeries.push({key:metric.key,label:mailLabels[metric.key][locale==='et'?0:1],unit:metric.unit==='count'?'':metric.unit,
+      summary:null,baselineAvailable:false,points:metric.points.map((p,i)=>({
+        date:eligible.points.at(i-metric.points.length)?.date,value:p.value,verified:p.value!=null,continuous:p.continuous
+      }))});
+  }
   const representedWeeks = trendSeries[0].points.filter(p => p.verified).length;
   const workPatternEvidence = {
     provenance:{source:'rolling7_team_snapshots', sampledOn:eligible.points.at(-1)?.sampledOn},

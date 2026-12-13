@@ -1,3 +1,4 @@
+import { syncApprovedMail } from './outlookMailSync.js';
 /**
  * Integration Sync Scheduler Service
  *
@@ -50,6 +51,7 @@ let microsoftReconciliationInFlight = null;
  * Call this from server.js startup
  */
 export function scheduleIntegrationJobs() {
+  cron.schedule('4-59/5 * * * *', syncApprovedMail);
   console.log('📅 Scheduling integration sync and metric jobs...');
 
   // Incremental sync every 15 minutes (6am-10pm)

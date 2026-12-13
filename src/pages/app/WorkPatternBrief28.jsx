@@ -14,6 +14,36 @@ import AppShell from '../../components/app/AppShell';
 import './WorkPatternBrief28.css';
 
 const names = {
+  email_sent: [
+    'Outlook · saadetud kirjad',
+    'Outlook · sent emails',
+    'Tiimi saadetud kirjade arv.',
+    'Number of messages sent.',
+  ],
+  email_received: [
+    'Outlook · saabunud kirjad',
+    'Outlook · received emails',
+    'Saabunud kirjad ei näita töötamist.',
+    'Incoming mail is not evidence of work.',
+  ],
+  email_after_hours: [
+    'Töövälisel ajal saadetud kirjade osakaal',
+    'After-hours share of sent mail',
+    'Töövälisel ajal saadetud kirjade osakaal kõigist saadetud kirjadest.',
+    'Share of sent mail outside working hours.',
+  ],
+  email_weekend: [
+    'Nädalavahetusel saadetud kirjad',
+    'Weekend mail',
+    'Laupäeval ja pühapäeval saadetud kirjad.',
+    'Emails sent on Saturday and Sunday.',
+  ],
+  email_external: [
+    'Välisaadressile saadetud kirjade osakaal',
+    'External share of sent mail',
+    'Vähemalt üks saaja oli väljaspool organisatsiooni domeeni.',
+    'At least one visible recipient outside the organisation domain.',
+  ],
   meeting_hours: [
     'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
     'Scheduled meeting time per calendar contributor',
@@ -137,7 +167,7 @@ export function WorkPatternBrief28({
   const fmt = (n, unit) =>
     Number.isFinite(n)
       ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n) +
-        (unit === '%' ? '%' : ' h')
+        (unit === '%' ? '%' : unit === 'count' ? '' : ' h')
       : '—';
   const selected =
     report.groups.find((group) => group.key === params.get('group')) || report.groups[0];
@@ -439,7 +469,8 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
   const reportId = params.get('report') || '';
   const archived = params.get('view') === 'legacy' && !reportId;
   const email = params.get('format') === 'email';
-  const request = archived ? '' : reportId + ':' + email;
+  const previewOrg = params.get('previewOrg');
+  const request = archived ? '' : reportId + ':' + email + ':' + (previewOrg || '');
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!request) return undefined;
@@ -448,6 +479,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
       .get('/weekly-brief/work-patterns-28', {
         params: {
           ...(reportId ? { report: reportId } : {}),
+          ...(previewOrg ? { previewOrg } : {}),
           ...(email ? { format: 'email' } : {}),
         },
       })
@@ -476,7 +508,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
     return () => {
       active = false;
     };
-  }, [request, reportId, email, overview]);
+  }, [request, reportId, email, overview, previewOrg]);
   if (archived || (result?.request === request && result.fallback)) return <Legacy />;
   if (result?.request !== request)
     return (
@@ -505,10 +537,53 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
     );
   if (result?.error)
     return (
-      <p className="p-6" role="alert">
-        See aruanne ei ole saadaval. / This saved report is unavailable.
-      </p>
+      <main className="p-6">
+        <p role="alert">See aruanne ei ole saadaval. / This saved report is unavailable.</p>
+        <Link
+          className="underline"
+          to={displayUser()?.role === 'master_admin' ? '/superadmin' : '/dashboard'}
+        >
+          Tagasi ülevaatesse / Return to dashboard
+        </Link>
+      </main>
     );
+  if (previewOrg && result.data?.preview) {
+    const c = result.data.checks,
+      g = c.unmapped;
+    return (
+      <main className="p-3 text-slate-900 bg-white">
+        <Link to="/superadmin" className="underline">
+          Superadmin
+        </Link>
+        <h1 className="font-bold">Weekly email preview · live data · no dispatch</h1>
+        <p>
+          HR recipients {c.recipients} · Founder QA{' '}
+          {c.qaConfigured ? 'configured' : 'check settings'} · Previous delivery{' '}
+          {c.previousDelivery} · Previous QA copy {c.previousCopy}
+        </p>
+        <p>
+          Mail.ReadBasic.All {c.mailPermission} · Collection{' '}
+          {c.mailEnabled ? 'enabled' : 'disabled'} · Enabled directory members{' '}
+          {c.enabledMembers ?? '?'}/{c.mapped ?? '?'}
+        </p>
+        {g ? (
+          <p>
+            Unassigned Teams messages · Guests {g.guest} · Disabled {g.disabled} · Unmapped members{' '}
+            {g.memberGap} · Absent from directory {g.absent} · Missing sender ID {g.missingId} ·
+            Other {g.unknown}
+          </p>
+        ) : (
+          <p>Directory check unavailable</p>
+        )}
+        <iframe
+          title="Weekly email"
+          sandbox=""
+          srcDoc={result.data.html}
+          style={{ width: '100%', height: '82vh', border: 0 }}
+        />
+      </main>
+    );
+  }
   if (email)
     return (
       <iframe

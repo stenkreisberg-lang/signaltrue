@@ -1,3 +1,7 @@
+import SavedBrief from '../models/workPatternBrief28.js';
+import {previewRollingBrief} from '../services/workPatternBrief28.js';
+import {inspectReportReadiness} from '../services/reportReadiness.js';
+import {completedReportingWeek} from '../utils/reportingPeriods.js';
 import express from 'express';
 import { sendWeeklyBrief, generateWeeklyBrief, generateClientWeeklyEmail } from '../services/weeklyBriefService.js';
 import { requireHROrAdmin, requireOrganizationAccess, requireRoles, requireCurrentUserRoles, isMasterAdmin } from '../middleware/auth.js';
@@ -79,16 +83,26 @@ async function addSnapshotFreshness(orgId, snapshot) {
 
 // Rolling report snapshots are immutable and always looked up within the
 // current authorised tenant. A historic email never redirects to a new report.
-router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requireOrgContext, async (req, res) => {
+router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
     const requested = req.query.report;
     if (requested != null && (typeof requested !== 'string' || !/^[a-f0-9]{24}$/i.test(requested)))
       return res.status(400).json({ message: 'Invalid report reference' });
-    const org = await rollingBriefOrg(req.user.orgId);
+    const directSupport=isMasterAdmin(req.user)&&!req.user.orgId&&!req.user.impersonatedBy;
+    const preview=req.query.previewOrg;
+    if(preview!=null&&(!directSupport||requested!=null||typeof preview!=='string'||!/^[a-f0-9]{24}$/i.test(preview)))
+      return res.status(403).json({message:'Not authorized'});
+    let tenant=req.user.orgId;
+    // Only the active, DB-revalidated global support account may resolve
+    // an archived email link. Tenant users always keep their own org filter.
+    if(directSupport&&requested)tenant=(await SavedBrief.findById(requested).select('orgId').lean())?.orgId;
+    if(preview)tenant=preview;
+    if(!tenant)return res.status(directSupport&&requested?404:403).json({message:'Organization context required'});
+    const org = await rollingBriefOrg(tenant);
     if (!org) return res.status(404).json({ code: 'ROLLING_BRIEF_DISABLED', message: 'Four-week dashboard is not enabled' });
-    const supportPreview = Boolean(req.user.impersonatedBy);
-    if (supportPreview) {
+    const supportPreview = directSupport||Boolean(req.user.impersonatedBy);
+    if (req.user.impersonatedBy) {
       // Only the explicit organization support session may preview reports.
       // Revalidate the initiating administrator, not just the effective HR user.
       const supportId = req.user.impersonatedBy;
@@ -103,16 +117,24 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), requir
       }
     }
     const options = { includeCalendarDiagnostics: supportPreview && req.query.format !== 'email' };
-    const report = requested
+    // On Sunday preview the upcoming Monday cut-off. On Monday use the
+    // current issue. Never run the save path or dispatch code for this view.
+    const reference=preview?completedReportingWeek(new Date(Date.now()+86400000),org.settings?.timezone||'UTC').periodEnd:null;
+    const report = preview ? await previewRollingBrief(org,reference) : requested
       ? await getSavedRollingBrief(org, requested, options)
       : await getLatestRollingBrief(org, options);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
     if (supportPreview) {
       await ManagerAuditEvent.create({
         orgId: org._id,
-        actorUserId: req.user.impersonatedBy,
+        actorUserId: directSupport?req.user.userId:req.user.impersonatedBy,
         action: 'support_preview_work_pattern_report',
       });
+    }
+    if(preview){
+      const {html}=renderWorkPatternBrief28Email(report,{appUrl:process.env.FRONTEND_URL||'https://www.signaltrue.ai'});
+      const checks=await inspectReportReadiness(org._id,report.latestWeekStart,report.periodEnd);
+      return res.json({html,checks,preview:true});
     }
     if (req.query.format === 'email') {
       const {html} = renderWorkPatternBrief28Email(report, {
