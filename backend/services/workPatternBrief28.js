@@ -313,11 +313,14 @@ async function generatePayload(org, reference) {
         'metadata.attendeeResponseStatus',
       ].join(' ')
     )
-    .sort({ timestamp: 1, _id: 1 })
     .limit(ROW_CAP + 1)
     .maxTimeMS(15000)
     .lean();
   if (events.length > ROW_CAP) throw new Error('Rolling work-pattern report source limit exceeded');
+  // Atlas Flex cannot spill a blocking sort over the raw work events to disk.
+  // Read only projected rows, reject oversized windows, then order the bounded
+  // result exactly as before. Never compute a brief from a truncated sample.
+  events.sort((a, b) => +a.timestamp - +b.timestamp || id(a._id).localeCompare(id(b._id)));
   let calendarExclusions;
   const aggregate = (kind, members) => {
     const { internalCalendarExclusions, ...series } = buildRollingWorkPatternSeries({
