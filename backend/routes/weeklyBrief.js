@@ -120,10 +120,23 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     // On Sunday preview the upcoming Monday cut-off. On Monday use the
     // current issue. Never run the save path or dispatch code for this view.
     const reference=preview?completedReportingWeek(new Date(Date.now()+86400000),org.settings?.timezone||'UTC').periodEnd:null;
-    const report = preview ? await previewRollingBrief(org,reference) : requested
+    const activity = req.query.view === 'activity';
+    if (activity && (!requested || preview || req.query.format))
+      return res.status(400).json({message:'A saved report is required'});
+    let report = preview ? await previewRollingBrief(org,reference) : requested
       ? await getSavedRollingBrief(org, requested, options)
       : await getLatestRollingBrief(org, options);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
+    const currentPeriod = +new Date(report.periodEnd) ===
+      +completedReportingWeek(new Date(),org.settings?.timezone || 'UTC').periodEnd;
+    // A separate read-only view anchored to an already authorised issue.
+    // Never reinterpret older reports using the current employee directory.
+    if (activity) {
+      if (!currentPeriod) return res.status(409).json({message:'Activity is available for the latest completed week only'});
+      const snapshotId = report.id;
+      report = await previewRollingBrief(org,new Date(report.periodEnd));
+      report.id = snapshotId;
+    }
     if (supportPreview) {
       await ManagerAuditEvent.create({
         orgId: org._id,
@@ -144,6 +157,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     }
     return res.json({
       report: clientWorkPatternReport(report),
+      ...(currentPeriod ? {activityAvailable:true,activity} : {}),
       history: await listRollingBriefs(org),
       ...(supportPreview ? {
         supportPreview,

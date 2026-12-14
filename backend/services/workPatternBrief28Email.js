@@ -20,10 +20,11 @@ export function renderWorkPatternBrief28Email(
       timeZone: report.timezone,
     });
   const fin = (end) => new Date(+new Date(end) - 1);
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1, useGrouping: false });
   const fmt = (v, unit) =>
     Number.isFinite(v)
-      ? number.format(v) + (unit === '%' ? '%' : unit === 'count' ? '' : ' h')
+      ? number.format(v) +
+        (unit === '%' ? '%' : unit === 'count' ? '' : unit === 'min' ? ' min' : ' h')
       : '—';
   const organization = clientWorkPatternGroup(
     report.groups.find((group) => group.key === 'organisation') || report.groups[0],
@@ -44,7 +45,7 @@ export function renderWorkPatternBrief28Email(
   // Plain HTML bars keep the four-point comparison readable even when an
   // email client strips images. Values and missing points remain explicit.
   const bar = (point, metric) => {
-    if (!Number.isFinite(point.value)) return '';
+    if (!Number.isFinite(point.value) || point.value === 0) return '';
     const max = Math.max(1, ...metric.points.map((item) => item.value).filter(Number.isFinite));
     const width = Math.max(2, Math.round((34 * point.value) / max));
     return (
@@ -88,11 +89,25 @@ export function renderWorkPatternBrief28Email(
                 '</span>' +
                 '<br>' +
                 bar(point, m),
-              'text-align:right;white-space:nowrap;'
+              'text-align:right;font-size:11px;'
             )
           )
           .join('') +
         '</tr>' +
+        (m.teamsBreakdown
+          ? '<tr><td colspan="5" style="padding:4px;color:#314957;font-size:12px;">' +
+            esc(
+              t('Viimasel nädalal vestlustes ', 'Latest week, chats ') +
+                fmt(m.teamsBreakdown.chat, 'count') +
+                t(', kanalites ', ', channels ') +
+                fmt(m.teamsBreakdown.channel, 'count') +
+                t(
+                  '. Kriips tähendab, et andmeid pole piisavalt.',
+                  '. A dash means insufficient data.'
+                )
+            ) +
+            '</td></tr>'
+          : '') +
         (status(m)
           ? '<tr><td colspan="5" style="padding:4px;color:' +
             '#516773' +
@@ -167,6 +182,16 @@ export function renderWorkPatternBrief28Email(
     '</tr>' +
     rows +
     '</table>' +
+    (organization.teamsWeekend28 != null
+      ? '<p style="font-size:14px;color:#182b38;"><strong>' +
+        esc(
+          t(
+            'Teamsis nädalavahetustel saadetud sõnumeid nelja nädala jooksul kokku ',
+            'Weekend Teams messages over all four weeks '
+          ) + organization.teamsWeekend28
+        ) +
+        '</strong></p>'
+      : '') +
     (organization.metrics.some((m) => m.key.startsWith('email_'))
       ? ''
       : '<p style="color:#516773;font-size:12px;">' +

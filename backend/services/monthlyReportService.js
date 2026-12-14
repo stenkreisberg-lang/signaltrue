@@ -1,3 +1,4 @@
+import {readScopeActivity} from './workPatternBrief28.js';
 import {rollingReportingWeeks} from '../utils/reportingPeriods.js';
 import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
 import {currentReportRecipients,verifyClaimRecipients} from './reportRecipients.js';
@@ -113,7 +114,15 @@ export async function generateMonthlyReportForOrg(orgId) {
     const mailZone=(await Organization.findById(orgId).select('settings.timezone').lean())?.settings?.timezone||'UTC';
     const closed=rollingReportingWeeks(periodEnd,mailZone,4);
     const mail=await readMailSeries(orgId,{weeks:[{start:closed[0].start,end:closed.at(-1).end}]});
-    const orgHealth = { ...measuredOrgHealth, ...workPatterns,...(mail.length?{outlookMail:mail.map(({key,current,unit})=>({key,current,unit}))}:{}) };
+    const activity=await readScopeActivity(orgId,{minimum:minimumTeamSize,weeks:closed});
+    const total = key => {
+      const points=activity?.metrics.find(m=>m.key===key)?.points;
+      return points?.length===4 && points.every(p=>Number.isFinite(p.value)) ?
+        points.reduce((sum,p)=>sum+p.value,0):null;
+    };
+    const orgHealth = { ...measuredOrgHealth, ...workPatterns,
+      ...(activity?{teamsSent28:total('teams_sent'),teamsAfterHours28:total('teams_after_hours'),
+        teamsWeekend28:activity.teamsWeekend28,backToBack28:total('back_to_back')}:{}),...(mail.length?{outlookMail:mail.map(({key,current,unit})=>({key,current,unit}))}:{}) };
     const engagementSignals = await calculateEngagementSignals(
       orgId,
       teamIds,
@@ -833,7 +842,13 @@ ${stat(t('Messaging weeks with sufficient coverage','Piisava katvusega sõnumin�
 ${stat(t('Distinct meetings per week','Eri koosolekuid nädalas'),metric('avgMeetingCount',readiness.calendarWeeks))}
 ${stat(t('Back-to-back transitions per week','Järjestikuseid kohtumisi nädalas'),metric('avgBackToBackBlocks',readiness.calendarWeeks))}
 ${stat(t('Share of messages sent outside working hours','Töövälisel ajal saadetud sõnumite osakaal'),metric('avgAfterHoursPct',readiness.messagingWeeks,'%'))}
-${(health.outlookMail||[]).filter(m=>mailLabels[m.key]).map(m=>stat(mailLabels[m.key][language==='et'?0:1]+t(' (28 complete days)',' (28 täispäeva)'),value(m.current,m.unit==='%'?'%':''))).join('')}</table>
+${[
+  [health.teamsSent28,t('Teams messages sent','Teamsis saadetud sõnumid')],
+  [health.teamsAfterHours28,t('Teams messages sent after hours','Teamsis töövälisel ajal saadetud sõnumid')],
+  [health.teamsWeekend28,t('Weekend Teams messages','Teamsi nädalavahetuse sõnumid')],
+  [health.backToBack28,t('Back-to-back transitions','Järjestikused koosolekud')]
+].filter(([v])=>Number.isFinite(v)).map(([v,label])=>stat(label+t(' (28 complete days)',' (28 täispäeva)'),value(v))).join('')}
+${(health.outlookMail||[]).filter(m=>mailLabels[m.key]).map(m=>stat(mailLabels[m.key][language==='et'?0:1]+t(' (28 complete days)',' (28 täispäeva)'),value(m.current,m.unit==='%'?'%':m.unit==='min'?' min':''))).join('')}</table>
 <p style="color:#52646a;font-size:13px">${t('Weeks represented','Esindatud nädalaid')} · ${t('Calendar','Kalender')} ${value(readiness.calendarWeeks)} · ${t('Messaging','Sõnumid')} ${value(readiness.messagingWeeks)}. ${t('Messaging share uses all observed messages in eligible weeks.','Sõnumite osakaal põhineb kõigil piisava katvusega nädalatel mõõdetud sõnumitel.')}</p>
 <h2 style="font-size:18px">${t("Did last month's actions work?",'Mis muutus pärast juhtimisotsuseid?')}</h2>
 ${Number.isFinite(outcomes.managerReviewed) ? '<p>' + t('Manager actions reviewed','Järelkontrollitud juhtimistegevusi') + ': ' + value(outcomes.managerReviewed) + ' · ' + t('Improved','Soovitud suunas muutunud') + ': ' + value(outcomes.managerImproved) + ' · ' + t('Insufficient evidence','Andmeid ei piisa') + ': ' + value(outcomes.managerInsufficient) + '</p>' : ''}

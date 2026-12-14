@@ -179,6 +179,33 @@ test('one archived report is used by delivery and UI, while a different tenant c
   expect(options.projection.timestamp).toBe(1);
   expect(live.body.html).toContain('charset="utf-8"');
   expect(await SavedBrief.countDocuments()).toBe(count);
+  const { completedReportingWeek } = await import('../utils/reportingPeriods.js');
+  const end = completedReportingWeek(new Date(), orgA.settings.timezone || 'UTC').periodEnd;
+  const issue = await SavedBrief.create({
+    orgId: orgA._id,
+    periodEnd: end,
+    payload: { ...snapshot.payload, periodEnd: end },
+  });
+  const activityPath = '/api/weekly-brief/work-patterns-28?report=' + issue.id + '&view=activity';
+  const original = await SavedBrief.findById(issue.id).lean();
+  await request(app).get(activityPath).set(bearer(bob)).expect(404);
+  await request(app).get(activityPath).set(bearer(manager)).expect(403);
+  await request(app)
+    .get(path + '&view=activity')
+    .set(bearer(alice))
+    .expect(409);
+  await request(app)
+    .get(activityPath + '&format=email')
+    .set(bearer(alice))
+    .expect(400);
+  const details = await request(app).get(activityPath).set(bearer(alice)).expect(200);
+  expect(details.body).toMatchObject({
+    activity: true,
+    report: { id: issue.id, periodEnd: end.toISOString() },
+  });
+  expect(details.body.report.groups[0].metrics.map((m) => m.key)).toContain('back_to_back');
+  expect(await SavedBrief.findById(issue.id).lean()).toEqual(original);
+  expect(await SavedBrief.countDocuments()).toBe(count + 1);
   await User.updateOne({ _id: master._id }, { $set: { isMasterAdmin: false } });
   await request(app).get(path).set(bearer(alice, claim)).expect(403);
   await request(app).get(path).set(globalAuth).expect(403);

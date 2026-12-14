@@ -14,6 +14,36 @@ import AppShell from '../../components/app/AppShell';
 import './WorkPatternBrief28.css';
 
 const names = {
+  teams_sent: [
+    'Teamsis saadetud sõnumid',
+    'Teams messages sent',
+    'Arvesse lähevad mõõdetud vestluste ja kanalite sõnumid, mille saatja on tuvastatud. Sama sõnum läheb arvesse üks kord.',
+    'Counts observed chat and channel messages from identified contributors once each.',
+  ],
+  teams_after_hours: [
+    'Teamsis väljaspool tööaega saadetud sõnumid',
+    'Teams messages sent after hours',
+    'Töövälisel ajal ja nädalavahetusel saadetud sõnumid organisatsiooni kohaliku aja järgi.',
+    'Messages sent outside scheduled hours, including weekends, in the organisation’s time zone.',
+  ],
+  recurring_hours: [
+    'Korduvate koosolekute tunnid kasutaja kohta',
+    'Recurring meeting hours per calendar contributor',
+    'Korduvatele koosolekutele planeeritud aeg jagatud mõõdetud kalendrikasutajate arvuga. See aeg sisaldub koosolekute kogumahus.',
+    'Scheduled recurring meeting hours divided by all measured calendar contributors. Already included in meeting time.',
+  ],
+  back_to_back: [
+    'Järjestikused koosolekud',
+    'Back-to-back transitions',
+    'Mitu korda algas järgmine koosolek kuni viis minutit pärast eelmise lõppu. Iga kalendrit arvestatakse eraldi. Kattuvate aegade korral loeb hilisem lõpp.',
+    'Total transitions with 0–5 minutes between meetings per calendar, using the latest end of overlapping meetings.',
+  ],
+  email_response_minutes: [
+    'Outlook · esimese vastuse mediaanaeg',
+    'Outlook · median time to first reply',
+    'Aeg kirja saabumisest esimese otsese vastuseni kuni seitsme päeva jooksul. Arvestame ainult usaldusväärselt seotud kirju.',
+    'Elapsed minutes to the first directly linked response within seven days. Only reliably matched messages are included.',
+  ],
   email_sent: [
     'Outlook · saadetud kirjad',
     'Outlook · sent emails',
@@ -149,6 +179,8 @@ export function WorkPatternBrief28({
   history,
   overview = false,
   supportPreview = false,
+  activityAvailable = false,
+  activity = false,
   calendarDiagnostics,
 }) {
   const [params, setParams] = useSearchParams();
@@ -167,12 +199,13 @@ export function WorkPatternBrief28({
   const fmt = (n, unit) =>
     Number.isFinite(n)
       ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n) +
-        (unit === '%' ? '%' : unit === 'count' ? '' : ' h')
+        (unit === '%' ? '%' : unit === 'count' ? '' : unit === 'min' ? ' min' : ' h')
       : '—';
   const selected =
     report.groups.find((group) => group.key === params.get('group')) || report.groups[0];
   const set = (key, value) => {
     const next = new URLSearchParams(params);
+    if (key === 'report') next.delete('view');
     next.set(key, value);
     setParams(next);
   };
@@ -190,7 +223,10 @@ export function WorkPatternBrief28({
     ['', Activity, t('Töökorraldus', 'Work patterns')],
     ['meeting_hours', CalendarDays, t('Koosolekud', 'Meetings')],
     ['focus_time', Timer, t('Kalendriaeg', 'Calendar time')],
-    ['after_hours', MessageSquare, t('Tööväline suhtlus', 'After-hours messages')],
+    ['after_hours', MessageSquare, t('Sõnumid', 'Messages')],
+    ...(selected.metrics.some((m) => m.key.startsWith('email_'))
+      ? [['email', Mail, t('E-kirjad', 'Email')]]
+      : []),
   ];
   // The backend owns validation. Do not surface legacy operational instructions
   // if the old backend is still serving during a deployment.
@@ -225,7 +261,14 @@ export function WorkPatternBrief28({
     ? currentChart
       ? [currentChart]
       : []
-    : selected.metrics.filter((item) => !filter || item.key === filter);
+    : selected.metrics.filter(
+        ({ key }) =>
+          !filter ||
+          key === filter ||
+          (filter === 'after_hours' && key.startsWith('teams_')) ||
+          (filter === 'meeting_hours' && ['recurring_hours', 'back_to_back'].includes(key)) ||
+          (filter === 'email' && key.startsWith('email_'))
+      );
   const scope = labels[selected.key];
   const pageLink =
     '/app/latest-brief?' +
@@ -291,6 +334,26 @@ export function WorkPatternBrief28({
             {until(report.periodEnd, true)}
           </p>
         </header>
+        {activityAvailable && (
+          <div className="wp28-activity">
+            <span>
+              {activity
+                ? t(
+                    'Lisamõõdikud on arvutatud sama perioodi praeguste andmetega. Saadetud aruanne on muutmata.',
+                    'Recalculated for the same dates using current data. The delivered report remains unchanged.'
+                  )
+                : t(
+                    'Vaata ka Teamsi sõnumite arvu ja järjestikuseid koosolekuid.',
+                    'See Teams message counts and back-to-back meetings.'
+                  )}
+            </span>
+            <Link to={activity ? pageLink : pageLink + '&view=activity'}>
+              {activity
+                ? t('Ava saadetud aruanne', 'Open saved report')
+                : t('Vaata lisamõõdikuid', 'View additional metrics')}
+            </Link>
+          </div>
+        )}
         {(!overview || report.groups.length > 1) && (
           <div className="wp28-controls">
             {report.groups.length > 1 && (
@@ -401,7 +464,12 @@ export function WorkPatternBrief28({
             </div>
             {metrics.map((metric) => {
               const withheld = metric.status === 'review' || metric.points.at(-1)?.flagged === true;
-              const [labelEt, labelEn, helpEt, helpEn] = names[metric.key];
+              const [labelEt, labelEn, helpEt, helpEn] = names[metric.key] || [
+                metric.key,
+                metric.key,
+                '',
+                '',
+              ];
               const label = t(labelEt, labelEn);
               return (
                 <article className="wp28-row" key={metric.key}>
@@ -418,6 +486,16 @@ export function WorkPatternBrief28({
                           {t('Andmed olemas', 'Data available')}: {metric.contributors}/
                           {metric.population}
                           {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
+                        </p>
+                      )}
+                      {!withheld && metric.teamsBreakdown && (
+                        <p>
+                          {t('Vestlused', 'Chats')} {fmt(metric.teamsBreakdown.chat, 'count')} ·{' '}
+                          {t('Kanalid', 'Channels')} {fmt(metric.teamsBreakdown.channel, 'count')}
+                          {t(
+                            '. Kriips tähendab, et andmeid pole piisavalt.',
+                            '. A dash means insufficient data.'
+                          )}
                         </p>
                       )}
                       {!withheld && metric.meetingBreakdown && (
@@ -451,7 +529,26 @@ export function WorkPatternBrief28({
             })}
           </section>
         )}
-        {!overview && selected.key === 'organisation' && (
+        {!overview &&
+          (!filter || filter === 'after_hours') &&
+          Number.isFinite(selected.teamsWeekend28) && (
+            <p className="wp28-activity">
+              {t(
+                'Teamsis nädalavahetustel saadetud sõnumeid nelja nädala jooksul kokku',
+                'Weekend Teams messages over all four weeks'
+              )}{' '}
+              <strong>{selected.teamsWeekend28}</strong>
+            </p>
+          )}
+        {!overview && !filter && !selected.metrics.some((m) => m.key.startsWith('email_')) && (
+          <p>
+            {t(
+              'Outlooki e-kirjade kohta andmed puuduvad. Teamsi sõnumite arv ei sisalda e-kirju.',
+              'Outlook email data is unavailable. Teams counts exclude email.'
+            )}
+          </p>
+        )}
+        {!overview && !activity && selected.key === 'organisation' && (
           <div className="wp28-footer">
             <Link to={pageLink + '&format=email'}>
               <Mail size={14} aria-hidden />
@@ -470,7 +567,10 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
   const archived = params.get('view') === 'legacy' && !reportId;
   const email = params.get('format') === 'email';
   const previewOrg = params.get('previewOrg');
-  const request = archived ? '' : reportId + ':' + email + ':' + (previewOrg || '');
+  const activity = params.get('view') === 'activity' && !email && Boolean(reportId);
+  const request = archived
+    ? ''
+    : reportId + ':' + email + ':' + (previewOrg || '') + ':' + activity;
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!request) return undefined;
@@ -478,6 +578,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
     api
       .get('/weekly-brief/work-patterns-28', {
         params: {
+          ...(activity ? { view: 'activity' } : {}),
           ...(reportId ? { report: reportId } : {}),
           ...(previewOrg ? { previewOrg } : {}),
           ...(email ? { format: 'email' } : {}),
@@ -508,7 +609,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
     return () => {
       active = false;
     };
-  }, [request, reportId, email, overview, previewOrg]);
+  }, [request, reportId, email, overview, previewOrg, activity]);
   if (archived || (result?.request === request && result.fallback)) return <Legacy />;
   if (result?.request !== request)
     return (

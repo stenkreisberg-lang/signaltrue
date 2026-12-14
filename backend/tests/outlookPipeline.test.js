@@ -109,7 +109,7 @@ test('synthetic Graph to Mongo to team and weekly HTML without dispatch, preserv
     expect(rows).toHaveLength(4);
     expect(JSON.stringify(rows)).not.toMatch(/@|private|subject|body/i);
     const metrics = await readMailSeries(orgId, { teamId: team._id, now });
-    expect(metrics.map((m) => m.current)).toEqual([2, 2, 100, 2, 100]);
+    expect(metrics.map((m) => m.current)).toEqual([2, 2, 100, 2, 100, null]);
     expect(await readMailSeries(orgId, { teamId: new mongoose.Types.ObjectId(), now })).toEqual([]);
     const check = { getToken: api.getToken, pages: async () => dir };
     const proof = await collectDirectory(org, check);

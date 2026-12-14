@@ -45,6 +45,10 @@ export function managerDigestTeam(data, scope, locale='en') {
    return point?.verified && Number.isFinite(point.value)
      ? [{label:series.label,unit:series.unit,value:point.value}] : [];
  });
+ if(Number.isFinite(data.teamsWeekend28)) figures.push({
+    label:locale==='et'?'Teamsi nädalavahetuse sõnumid kokku nelja nädalaga':'Weekend Teams messages over four weeks',
+    value:data.teamsWeekend28,unit:''
+ });
  if(!figures.length && Number.isFinite(data.current)){
    figures.push({label:locale==='et'?'Koosolekuid kalendrikasutaja kohta':'Meetings per calendar participant',value:data.current,unit:''});
  }

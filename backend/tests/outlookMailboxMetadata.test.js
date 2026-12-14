@@ -175,7 +175,7 @@ test('counts measured zeros, after hours, weekends and external shares with priv
     schedule: { timezone: 'Europe/Tallinn', workdayStart: '09:00', workdayEnd: '17:00' },
   };
   const evidence = mailEvidence(input);
-  expect(evidence.map((m) => m.current)).toEqual([6, 0, 66.7, 2, 33.3]);
+  expect(evidence.map((m) => m.current)).toEqual([6, 0, 66.7, 2, 33.3, null]);
   expect(
     mailEvidence({ ...input, cursors: cursors.slice(1) }).every((m) => m.current == null)
   ).toBe(true);
@@ -240,4 +240,83 @@ test('a change in contributor identity blocks same-sized weekly comparisons', ()
     status: 'different_coverage',
   });
   expect(sent.points.at(-1).continuous).toBe(false);
+});
+
+test('only first direct replies to an unambiguous parent qualify, including across a week boundary', async () => {
+  const root = Buffer.alloc(22, 1);
+  const encode = (buffer) => buffer.toString('base64');
+  const child = encode(Buffer.concat([root, Buffer.alloc(5, 2)]));
+  const address = (a) => ({ emailAddress: { address: a } });
+  const peer = address('peer@external.example');
+  const owner = address(user.email);
+  const cursors = ['one', 'two'].map((actorUserId) => ({
+    actorUserId,
+    teamId: user.teamId,
+    from: new Date(+since - 8 * 86400000),
+    until,
+    eligible: true,
+  }));
+  const batches = await Promise.all(
+    cursors.map(({ actorUserId, from }, i) =>
+      collectOutlookMailboxMetadata({
+        orgId: org._id,
+        tenantHash: 'hash',
+        user: { ...user, _id: actorUserId },
+        addresses: [user.email],
+        domain: org.domain,
+        since: from,
+        until,
+        fetchCollection: async (raw) => {
+          const url = new URL(raw);
+          expect(url.searchParams.get('$select')).toContain('conversationIndex');
+          const base = {
+            isDraft: false,
+            conversationId: 'privateThread',
+            conversationIndex: encode(root),
+            from: peer,
+            sender: peer,
+            id: 'parent',
+            receivedDateTime: new Date(+since - 60000).toISOString(),
+          };
+          if (url.searchParams.get('$filter').startsWith('received')) return [base];
+          const direct = {
+            ...base,
+            id: 'reply',
+            conversationIndex: child,
+            from: owner,
+            sender: owner,
+            toRecipients: [peer],
+            sentDateTime: new Date(+since + (i ? 29 : 9) * 60000).toISOString(),
+          };
+          return [
+            direct,
+            { ...direct, id: 'later', sentDateTime: new Date(+since + 60 * 60000).toISOString() },
+            { ...direct, id: 'forward', toRecipients: [address('someone@other.example')] },
+            { ...direct, id: 'bad', conversationIndex: 'invalid' },
+            { ...direct, id: 'ambiguous', ccRecipients: [peer] },
+          ];
+        },
+      })
+    )
+  );
+  const events = batches.flat();
+  expect(events[0].responseKey).toMatch(/^[a-f0-9]{64}$/);
+  expect(events[0].responseKey).not.toEqual(batches[1][0].responseKey);
+  expect(events[3].responseKey).toBeUndefined();
+  expect(events[4].responseKey).toBeUndefined();
+  expect(JSON.stringify(events)).not.toMatch(/@|privateThread|conversationIndex|forward/);
+  const get = (rows) =>
+    mailEvidence({ events: rows, cursors, weeks, population: 2 }).find(
+      (m) => m.key === 'email_response_minutes'
+    );
+  expect(get(events)).toMatchObject({ current: 20, contributors: 2, unit: 'min' });
+  expect(get([...events, { ...events.at(-1), _id: 'different-parent' }]).current).toBeNull();
+  expect(get(events.filter((e) => e.eventType !== 'email_received')).current).toBeNull();
+  expect(
+    get(
+      events.map((e) =>
+        e.eventType === 'email_received' ? { ...e, timestamp: new Date(+since - 7 * 86400000) } : e
+      )
+    ).current
+  ).toBeNull();
 });

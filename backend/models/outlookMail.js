@@ -15,6 +15,7 @@ const item = new Schema(
     eventType: { type: String, enum: ['email_sent', 'email_received'], required: true },
     messageIdHash: String,
     threadIdHash: String,
+    responseKey: String,
     isExternal: Boolean,
   },
   { strict: 'throw', versionKey: false }

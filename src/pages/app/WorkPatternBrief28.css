@@ -273,3 +273,21 @@
   color: #fff;
   text-decoration: none;
 }
+
+.wp28-activity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  background: #e9f5f4;
+  color: #14384b;
+  border-radius: 10px;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.wp28-activity a {
+  font-weight: 700;
+  color: #075c5e;
+  text-decoration: underline;
+}
