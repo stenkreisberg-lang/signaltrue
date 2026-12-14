@@ -497,18 +497,20 @@ function summarizeMeetingTransitions(meetingStarts) {
   });
 
   const gaps = [];
-  let backToBackMeetingBlocks = 0;
+  let backToBackMeetingBlocks = 0, transitionContributors = 0;
   for (const actorMeetings of meetingsByActor.values()) {
     // Equal starts are simultaneous. Place the latest end last, so the next
     // transition cannot depend on the order in which the provider returned rows.
     const sortedMeetings = [...actorMeetings.values()].sort((a, b) => a.start - b.start || a.end - b.end);
     let busyUntil = +sortedMeetings[0].end;
+    const before = backToBackMeetingBlocks;
     for (let i = 1; i < sortedMeetings.length; i++) {
       const gap = (sortedMeetings[i].start - busyUntil) / (1000 * 60);
       busyUntil = Math.max(busyUntil, +sortedMeetings[i].end);
       if (gap >= 0) gaps.push(gap);
       if (gap >= 0 && gap <= 5) backToBackMeetingBlocks++;
     }
+    if (backToBackMeetingBlocks > before) transitionContributors++;
   }
 
   const avgGapBetweenMeetingsMins = mean(gaps) || 0;
@@ -516,6 +518,7 @@ function summarizeMeetingTransitions(meetingStarts) {
     meetingInstanceCount7d: meetingCount7d,
     meetingParticipantHours7d: meetingDurationTotalHours7d,
     backToBackMeetingBlocks,
+    transitionContributors,
     avgGapBetweenMeetingsMins,
   };
 }
@@ -530,6 +533,7 @@ export function computeMeetingMetrics(events, date, workSchedule = {}) {
     meetingInstanceCount7d: meetingCount7d,
     meetingParticipantHours7d: meetingDurationTotalHours7d,
     backToBackMeetingBlocks,
+    transitionContributors,
     avgGapBetweenMeetingsMins,
   } = summarizeMeetingTransitions(meetingStarts);
 
@@ -559,6 +563,7 @@ export function computeMeetingMetrics(events, date, workSchedule = {}) {
     adHocMeetingCount7d,
     adHocMeetingRate7d,
     backToBackMeetingBlocks,
+    transitionContributors,
     meetingFragmentationIndex,
     avgGapBetweenMeetingsMins,
     meetingsWithExternalParticipants,

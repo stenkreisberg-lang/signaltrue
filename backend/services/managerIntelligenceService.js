@@ -1,4 +1,6 @@
-import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
+import {readMailSeries} from './outlookMailEvidence.js';
+import {workPatternLabels} from './workPatternDecision.js';
+import {readScopeActivity} from './workPatternBrief28.js';
 import { describeManagerMetric, summarizeManagerSeries } from './managerFindings.js';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
@@ -227,10 +229,12 @@ export async function getScopedTeamMeasurements({ orgId, team, now = new Date(),
       return score(b) - score(a);
     }).slice(0,3).map(s=>({...s.summary,label:s.label,unit:s.unit,question:s.question}));
   const mail = await readMailSeries(orgId,{teamId,now,excludeManagers:true});
-  for(const metric of mail){
-    trendSeries.push({key:metric.key,label:mailLabels[metric.key][locale==='et'?0:1],unit:metric.unit==='count'?'':metric.unit,
+  const activity=forReview ? null : await readScopeActivity(orgId,{teamId,now,minimum:floor});
+  for(const metric of [...mail,...(activity?.metrics||[])]){
+    if(metric.current==null) continue;
+    trendSeries.push({key:metric.key,label:workPatternLabels[metric.key][locale==='et'?0:1],unit:metric.unit==='count'?'':metric.unit,
       summary:null,baselineAvailable:false,points:metric.points.map((p,i)=>({
-        date:eligible.points.at(i-metric.points.length)?.date,value:p.value,verified:p.value!=null,continuous:p.continuous
+        date:new Date(+new Date(p.end)-1).toISOString(),value:p.value,verified:p.value!=null,continuous:p.continuous
       }))});
   }
   const representedWeeks = trendSeries[0].points.filter(p => p.verified).length;
@@ -246,6 +250,7 @@ export async function getScopedTeamMeasurements({ orgId, team, now = new Date(),
   // neighboring teams, no individual actor information in response.
   return { eligible:true, teamId:asId(teamId), teamName:team.name, minimum:floor,
     trendSeries, representedWeeks, findings, locale,
+    ...(activity?.teamsWeekend28!=null?{teamsWeekend28:activity.teamsWeekend28}:{}),
     workPatternEvidence,
     methodology:eligible.note, metric:'meetingsPerRepresentedPerson',
     current:trendSeries[0].points.at(-1)?.value ?? null, baseline:trendSeries[0].summary?.baseline ?? null, changePct:trendSeries[0].summary?.changePct ?? null,

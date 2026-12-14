@@ -140,3 +140,39 @@ test('Outlook counts never acquire an hours suffix and absent data stays unavail
   expect(screen.queryByText('137 h')).toBeNull();
   expect(screen.getAllByText('Insufficient data').length).toBeGreaterThan(0);
 });
+
+test('additional metrics are labelled separately from the issued report and respect filters and units', async () => {
+  const metrics = [
+    ...group.metrics,
+    ...[
+      ['teams_sent', 'count', 430],
+      ['teams_after_hours', 'count', 53],
+      ['back_to_back', 'count', 18],
+      ['recurring_hours', 'h', 3.5],
+      ['email_response_minutes', 'min', 35],
+    ].map(([key, unit, current]) => ({ key, unit, current, points })),
+  ];
+  api.get.mockResolvedValueOnce({
+    data: {
+      ...data,
+      activityAvailable: true,
+      activity: true,
+      report: { ...data.report, groups: [{ ...group, metrics, teamsWeekend28: 23 }] },
+    },
+  });
+  mount('/app/latest-brief?report=' + saved + '&view=activity');
+  const link = await screen.findByRole('link', { name: 'Open saved report' });
+  expect(link.getAttribute('href')).not.toContain('view=activity');
+  expect(api.get).toHaveBeenCalledWith('/weekly-brief/work-patterns-28', {
+    params: { report: saved, view: 'activity' },
+  });
+  expect(screen.getByText('35 min')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Messages' }));
+  expect(screen.getByText('430')).toBeInTheDocument();
+  expect(screen.getByText('23')).toBeInTheDocument();
+  expect(screen.queryByText('35 min')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Meetings' }));
+  expect(screen.getByText('18')).toBeInTheDocument();
+  expect(screen.getByText('3.5 h')).toBeInTheDocument();
+  expect(screen.queryByText('430')).toBeNull();
+});

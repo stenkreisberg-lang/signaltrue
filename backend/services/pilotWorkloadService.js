@@ -1,8 +1,8 @@
-import { verifiedActors, pilotDirectoryFields } from './workloadDirectory.js';
+import {workloadRoster} from './workloadRoster.js';
+export {workloadRoster};
+import {activitySummary} from './workPatternBrief28.js';
 import {readMailSeries} from './outlookMailEvidence.js';
 import Organization from '../models/organizationModel.js';
-import Team from '../models/team.js';
-import User from '../models/user.js';
 import WorkEvent from '../models/workEvent.js';
 import { completedReportingWeek, rollingReportingWeeks } from '../utils/reportingPeriods.js';
 
@@ -19,44 +19,15 @@ export async function pilotWorkloadConfig(orgId) {
     lifecycleStatus: { $ne: 'retired' },
     'settings.pilotWorkload.enabled': true,
   })
-    .select('settings.pilotWorkload settings.minTeamSize settings.timezone')
+    .select('settings.pilotWorkload settings.minTeamSize settings.timezone settings.workdayStart settings.workdayEnd')
     .lean();
   if (!org) return null;
   return {
     executiveUserId: asId(org.settings?.pilotWorkload?.executiveUserId),
     minimum: Math.max(2, Number(org.settings?.minTeamSize) || 2),
+    workdayStart: org.settings?.workdayStart || '09:00',
+    workdayEnd: org.settings?.workdayEnd || '17:00',
     timezone: org.settings?.timezone || 'UTC',
-  };
-}
-
-export async function workloadRoster(orgId, suppliedOrg) {
-  const org = suppliedOrg || await Organization.findById(orgId).select(pilotDirectoryFields).lean();
-  const domain = org?.domain;
-  const members = await verifiedActors(org);
-  const allow = members && new Set(members.map(asId));
-  const [people, teams] = await Promise.all([
-    User.find({ orgId, accountStatus: { $in: ['active', 'pending'] } })
-      .select('_id teamId email role externalIds.microsoftUserId')
-      .lean(),
-    Team.find({
-      orgId,
-      isActive: { $ne: false },
-      'structure.source': 'hr',
-      'structure.verifiedAt': { $exists: true, $ne: null },
-      'structure.managerUserId': { $exists: true, $ne: null },
-    })
-      .select('structure.managerUserId')
-      .lean(),
-  ]);
-  const eligible = people.filter(p => allow
-    ? allow.has(asId(p._id))
-    : !domain || !p.email || String(p.email).toLowerCase().endsWith('@'+domain.toLowerCase()));
-  const ids = new Set(eligible.map((p) => asId(p._id)));
-  return {
-    people:eligible,
-    managerIds: new Set(
-      teams.map((t) => asId(t.structure.managerUserId)).filter((id) => ids.has(id))
-    ),
   };
 }
 
@@ -293,6 +264,9 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
     .select(
       [
         'actorUserId',
+        'teamId',
+        'metadata.eventSource',
+        'metadata.isRecurring',
         'timestamp',
         'source',
         'eventType',
@@ -333,7 +307,8 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
       discardedRows: discardedLongEntries,
     });
   }
-  const mail=await readMailSeries(orgId,{weeks,teamId:scope?.team?._id,excludeManagers:!!scope,
-    memberIds:relevant.filter(p=>!scope||asId(p._id)!==own).map(p=>p._id)});
-  return { periodStart, periodEnd, timezone: config.timezone, ...history,...(mail.length?{mail}:{}) };
+  const memberIds=relevant.filter(p=>!scope||asId(p._id)!==own).map(p=>p._id);
+  const mail=await readMailSeries(orgId,{weeks,teamId:scope?.team?._id,excludeManagers:!!scope,memberIds});
+  const activity=events.length <= MAX_EVENTS ? activitySummary(weeks,events,memberIds,config,config.minimum):null;
+  return { periodStart, periodEnd, timezone: config.timezone, ...history,...(activity?{activity}:{}),...(mail.length?{mail}:{}) };
 }

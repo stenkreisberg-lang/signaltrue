@@ -68,6 +68,7 @@ const monthlyReportSchema = new mongoose.Schema(
 
     // Organization-level health metrics
     orgHealth: {
+      teamsSent28:Number, teamsAfterHours28:Number, teamsWeekend28:Number, backToBack28:Number,
       outlookMail: {type:[new mongoose.Schema({key:String,current:Number,unit:String},{_id:false})],default:undefined},
       avgBDI: {
         type: Number,

@@ -212,3 +212,58 @@ describe('weekly delivery with a rolling four-week lookback', () => {
     );
   });
 });
+
+test('observed Teams volume, weekend privacy, recurring hours, transitions and comparable change reach client HTML', () => {
+  const weeks = windows('2026-12-14T09:00:00Z', 7);
+  const events = weeks.flatMap(({ start }, i) =>
+    ['a', 'b'].flatMap((person) => {
+      const stamp = +start + 10 * 3600000;
+      const chat = (suffix, hour) =>
+        actor(person, person + i + suffix, +start + hour * 3600000, 0, 'message');
+      const recurring = actor(person, 'series' + i, stamp, 60);
+      recurring.metadata.isRecurring = true;
+      const row = chat('day', 12);
+      return [
+        recurring,
+        actor(person, 'next' + i, stamp + 65 * 60000, 30),
+        row,
+        { ...row },
+        chat('late', 19),
+        chat('sat', 121),
+        ...(i === 6 ? [chat('night', 22)] : [chat('day2', 13), chat('day3', 14)]),
+      ];
+    })
+  );
+  const group = { key: 'organisation', ...series(weeks, events) };
+  const metric = (key) => group.metrics.find((m) => m.key === key);
+  expect(metric('teams_sent')).toMatchObject({ previous: 10, current: 8, unit: 'count' });
+  expect(metric('teams_after_hours')).toMatchObject({ previous: 4, current: 6 });
+  expect(metric('recurring_hours').current).toBe(1);
+  expect(metric('back_to_back').current).toBe(2);
+  expect(group.teamsWeekend28).toBe(8);
+  const report = {
+    id: 'sample',
+    orgName: 'Example',
+    locale: 'et',
+    timezone,
+    periodStart: weeks.at(-4).start,
+    periodEnd: weeks.at(-1).end,
+    latestWeekStart: weeks.at(-1).start,
+    groups: [group],
+  };
+  const { html } = renderWorkPatternBrief28Email(report, { appUrl: 'https://example.test' });
+  expect(html).toContain('Teamsis saadeti kokku vähem');
+  expect(html).toContain('nelja nädala jooksul kokku 8');
+  expect(html).toContain('Korduvate koosolekute');
+  expect(html).toContain('Järjestikused');
+  const privacy = series(
+    weeks,
+    events.filter((e) => e.actorUserId !== 'b' || !e.externalId.includes('sat'))
+  );
+  expect(privacy.teamsWeekend28).toBeNull();
+  const moved = series(
+    weeks,
+    events.map((e) => (e.timestamp >= weeks.at(-1).start ? { ...e, teamId: 'new' } : e))
+  );
+  expect(moved.metrics.find((m) => m.key === 'teams_sent').previous).toBeNull();
+});

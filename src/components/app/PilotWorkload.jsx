@@ -533,6 +533,70 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
               </details>
             </div>
           )}
+          {!!results.activity?.metrics?.length && (
+            <section className="rounded-lg border border-slate-200 bg-white p-3">
+              <h3 className="font-bold">
+                {executive
+                  ? t('Organisation · last complete week', 'Organisatsioon · viimane täisnädal')
+                  : t(
+                      'Team excluding managers · last complete week',
+                      'Tiim ilma juhtideta · viimane täisnädal'
+                    )}
+              </h3>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {results.activity.metrics.map((m) => (
+                  <div key={m.key}>
+                    <dt>
+                      {
+                        {
+                          teams_sent: t('Teams messages sent', 'Teamsis saadetud sõnumid'),
+                          teams_after_hours: t(
+                            'Teams messages sent after hours',
+                            'Teamsis töövälisel ajal saadetud sõnumid'
+                          ),
+                          recurring_hours: t(
+                            'Recurring meeting hours per calendar contributor',
+                            'Korduvate koosolekute tunnid kalendrikasutaja kohta'
+                          ),
+                          back_to_back: t(
+                            'Back-to-back transitions (0–5 min)',
+                            'Järjestikused koosolekud (vahe 0–5 min)'
+                          ),
+                        }[m.key]
+                      }
+                    </dt>
+                    <dd>
+                      <strong>
+                        {m.current == null
+                          ? noData
+                          : format(m.current) + (m.unit === 'h' ? ' h' : '')}
+                      </strong>
+                      {m.previous != null && (
+                        <span className="text-sm text-slate-600">
+                          {' '}
+                          · {t('Previous week', 'Eelmisel nädalal')} {format(m.previous)}
+                          {m.unit === 'h' ? ' h' : ''}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
+                {Number.isFinite(results.activity.teamsWeekend28) && (
+                  <div>
+                    <dt>
+                      {t(
+                        'Weekend Teams messages over four weeks',
+                        'Teamsi nädalavahetuse sõnumid kokku nelja nädalaga'
+                      )}
+                    </dt>
+                    <dd>
+                      <strong>{format(results.activity.teamsWeekend28)}</strong>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+          )}
           {!!results.mail?.length && (
             <section className="rounded-lg border border-slate-200 bg-white p-3">
               <h3 className="font-bold">
@@ -550,13 +614,20 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                         'Töövälisel ajal saadetud kirjade osakaal'
                       ),
                       email_weekend: t('Weekend sends', 'Nädalavahetusel saadetud kirjad'),
+                      email_response_minutes: t(
+                        'Median time to first reply',
+                        'Esimese vastuse mediaanaeg'
+                      ),
                       email_external: t(
                         'External share of sent mail',
                         'Välisaadressile saadetud kirjade osakaal'
                       ),
                     }[m.key]
                   }
-                  : {m.current == null ? noData : format(m.current) + (m.unit === '%' ? '%' : '')}
+                  :{' '}
+                  {m.current == null
+                    ? noData
+                    : format(m.current) + (m.unit === '%' ? '%' : m.unit === 'min' ? ' min' : '')}
                 </p>
               ))}
             </section>

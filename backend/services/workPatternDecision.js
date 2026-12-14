@@ -1,8 +1,21 @@
-import {mailLabels} from './outlookMailEvidence.js';
+import { mailLabels } from './outlookMailEvidence.js';
 const text = (locale, et, en) => (locale === 'et' ? et : en);
 
 export const workPatternLabels = {
   ...mailLabels,
+  teams_sent: ['Teamsis saadetud sõnumid', 'Teams messages sent'],
+  teams_after_hours: [
+    'Teamsis väljaspool tööaega saadetud sõnumid',
+    'Teams messages sent after hours',
+  ],
+  back_to_back: [
+    'Järjestikused koosolekud (vahe kuni 5 minutit)',
+    'Back-to-back transitions (0–5 minutes)',
+  ],
+  recurring_hours: [
+    'Korduvate koosolekute tunnid kasutaja kohta',
+    'Recurring meeting hours per calendar contributor',
+  ],
   meeting_hours: [
     'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
     'Scheduled meeting time per calendar contributor',
@@ -19,7 +32,9 @@ export function describeWorkPatternDecision(group, locale) {
     maximumFractionDigits: 1,
   });
   const fmt = (n, unit) => number.format(n) + (unit === '%' ? '%' : ' h');
-  const metrics = (group.metrics || []).filter(m=>!m.key.startsWith('email_')||m.key==='email_after_hours');
+  const metrics = (group.metrics || []).filter((m) =>
+    ['meeting_hours', 'focus_time', 'after_hours', 'email_after_hours'].includes(m.key)
+  );
   const review = group.calendarReview;
   if (Number.isFinite(review?.longestMinutes) && review.longestMinutes > 0) {
     const minutes = Math.round(review.longestMinutes);
@@ -44,10 +59,57 @@ export function describeWorkPatternDecision(group, locale) {
       ),
     };
   }
+  const comparableTeams = (key) =>
+    group.metrics?.find(
+      (m) =>
+        m.key === key &&
+        m.status === 'comparable' &&
+        Number.isFinite(m.previous) &&
+        Number.isFinite(m.current)
+    );
+  const sent = comparableTeams('teams_sent'),
+    late = comparableTeams('teams_after_hours');
+  if (
+    sent &&
+    late &&
+    sent.current < sent.previous &&
+    late.current > late.previous &&
+    sent.current > 0 &&
+    late.current / sent.current - late.previous / sent.previous >= 0.02
+  ) {
+    const change = (m) => number.format(m.previous) + ' → ' + number.format(m.current);
+    const shares = change({
+      previous: (100 * late.previous) / sent.previous,
+      current: (100 * late.current) / sent.current,
+    });
+    return {
+      kind: 'teams_after_hours',
+      headline: t(
+        'Teamsis saadeti kokku vähem sõnumeid, aga väljaspool tööaega rohkem',
+        'Fewer Teams messages overall, more after hours'
+      ),
+      evidence:
+        t('Kokku ', 'Total ') +
+        change(sent) +
+        t(', neist töövälisel ajal ', ', including after hours ') +
+        change(late) +
+        ' (' +
+        shares.replace(' → ', '% → ') +
+        '%).',
+      meaning: t(
+        'Suhtlus nihkus rohkem töövälisele ajale. Sõnumite arvust ei selgu, kas kiiret vastust oodati.',
+        'More conversations took place outside working hours. Message counts cannot show whether a quick reply was expected.'
+      ),
+      action: t(
+        'Leppige tiimides kokku, millised sõnumid võivad oodata järgmise tööpäevani. Võrrelge nädala pärast nii sõnumite arvu kui ka töövälise suhtluse osakaalu.',
+        'Agree which messages can wait until the next workday. Review the count and after-hours share next week.'
+      ),
+    };
+  }
   const comparable = metrics.filter(
     (m) => m.status === 'comparable' && Number.isFinite(m.current) && Number.isFinite(m.previous)
   );
-  const thresholds = { meeting_hours: 1, focus_time: 0.5, after_hours: 2, email_after_hours:2 };
+  const thresholds = { meeting_hours: 1, focus_time: 0.5, after_hours: 2, email_after_hours: 2 };
   const ranked = comparable
     .map((m) => ({ ...m, delta: m.current - m.previous }))
     .filter((m) => Math.abs(m.delta) + 1e-8 >= thresholds[m.key])
@@ -78,8 +140,14 @@ export function describeWorkPatternDecision(group, locale) {
         ),
       },
       email_after_hours: {
-        meaning:t('Suurem osa kirjadest saadeti töövälisel ajal. Saabuvad kirjad ei lähe arvesse.','A larger share of mail was sent outside working hours. Incoming messages are excluded.'),
-        action:t('Leppige kokku, millised kirjad vajavad õhtul vastust. Vaadake osakaal nädala pärast uuesti üle.','Agree which emails need evening replies and review the share next week.')
+        meaning: t(
+          'Suurem osa kirjadest saadeti töövälisel ajal. Saabuvad kirjad ei lähe arvesse.',
+          'A larger share of mail was sent outside working hours. Incoming messages are excluded.'
+        ),
+        action: t(
+          'Leppige kokku, millised kirjad vajavad õhtul vastust. Vaadake osakaal nädala pärast uuesti üle.',
+          'Agree which emails need evening replies and review the share next week.'
+        ),
       },
       after_hours: {
         meaning: t(
@@ -168,6 +236,9 @@ export function describeWorkPatternDecision(group, locale) {
 export function clientWorkPatternGroup(group, locale) {
   const clean = {
     key: group.key,
+    ...(Number.isSafeInteger(group.teamsWeekend28) && group.teamsWeekend28 >= 0
+      ? { teamsWeekend28: group.teamsWeekend28 }
+      : {}),
     metrics: (group.metrics || []).map((metric) => {
       const flaggedPoints = metric.points || [];
       const withheld = metric.status === 'review' || flaggedPoints.at(-1)?.flagged === true;
@@ -199,6 +270,14 @@ export function clientWorkPatternGroup(group, locale) {
             : metric.status === 'comparable'
               ? 'different_coverage'
               : metric.status,
+        ...(!withheld && metric.teamsBreakdown && metric.current != null
+          ? {
+              teamsBreakdown: {
+                chat: metric.teamsBreakdown.chat,
+                channel: metric.teamsBreakdown.channel,
+              },
+            }
+          : {}),
         ...(!withheld && metric.meetingBreakdown
           ? { meetingBreakdown: metric.meetingBreakdown }
           : {}),

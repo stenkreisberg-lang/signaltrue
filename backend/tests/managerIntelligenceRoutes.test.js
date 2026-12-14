@@ -232,8 +232,16 @@ describe('opt-in pilot workload views', () => {
   expect(leadership.body.weeks).toHaveLength(4);
   expect(leadership.body.weeks.at(-1).groups).toEqual({company:leadership.body.company,managers:leadership.body.managers});
   for (const week of leadership.body.weeks) expect(week.groups.personal).toBeUndefined();
+  for (const person of [analyst,analyst2,manager,second,outsider]) {
+    await WorkEvent.create({orgId:person.orgId,teamId:person.teamId,actorUserId:person._id,
+      eventType:'message',source:'microsoft-teams',externalId:'chat-'+person.id,timestamp});
+  }
+  const extended=await request(app).get(deptPath).set(bearer(manager)).expect(200);
+  expect(extended.body.activity.metrics.find(m=>m.key==='teams_sent').current).toBe(2);
+  expect(JSON.stringify(extended.body.activity)).not.toContain(analyst.id);
   await User.updateOne({_id:analyst2._id},{$set:{accountStatus:'inactive'}});
   const masked=await request(app).get(deptPath).set(bearer(manager)).expect(200);
+  expect(masked.body.activity).toBeUndefined();
   expect(masked.body.team.meetingHours).toBeNull();
   expect(masked.body.teamIncludingMe.meetingHours).toBeNull();
   expect(masked.body.personal.meetingHours).toBe(4);

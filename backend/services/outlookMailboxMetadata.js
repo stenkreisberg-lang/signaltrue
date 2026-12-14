@@ -172,6 +172,24 @@ export async function graphPages(
   return rows;
 }
 
+// MS-OXOMSG 2.2.1.3: each response appends a five-byte level to the
+// 22-byte index header. A conversation ID alone does not establish a reply.
+// Keep only a mailbox-bound digest, never the address or binary index.
+function responseLink(m, sent, peer, scope) {
+  const index = m.conversationIndex;
+  if (!m.conversationId || !peer || typeof index !== 'string' || index.length > 2048) return {};
+  const bytes = Buffer.from(index, 'base64');
+  if (
+    bytes.toString('base64') !== index ||
+    bytes[0] !== 1 ||
+    bytes.length < (sent ? 27 : 22) ||
+    (bytes.length - 22) % 5 !== 0
+  )
+    return {};
+  const parent = sent ? bytes.subarray(0, -5) : bytes;
+  return { responseKey: hash(...scope, m.conversationId, parent.toString('base64'), peer) };
+}
+
 export async function collectOutlookMailboxMetadata({
   orgId,
   tenantHash,
@@ -197,7 +215,7 @@ export async function collectOutlookMailboxMetadata({
     );
     url.searchParams.set(
       '$select',
-      'id,internetMessageId,conversationId,isDraft,from,sender,' +
+      'id,internetMessageId,conversationId,conversationIndex,isDraft,from,sender,' +
         field +
         (sent ? ',toRecipients,ccRecipients' : '')
     );
@@ -206,7 +224,19 @@ export async function collectOutlookMailboxMetadata({
       field + ' ge ' + since.toISOString() + ' and ' + field + ' lt ' + until.toISOString()
     );
     url.searchParams.set('$top', '100');
-    for (const m of await fetchCollection(url.href)) {
+    let rows;
+    try {
+      rows = await fetchCollection(url.href);
+    } catch (error) {
+      // A server rejecting the optional index must not disable volume metrics.
+      if (error.status !== 400) throw error;
+      url.searchParams.set(
+        '$select',
+        url.searchParams.get('$select').replace('conversationIndex,', '')
+      );
+      rows = await fetchCollection(url.href);
+    }
+    for (const m of rows) {
       const timestamp = new Date(m[field]),
         from = address(m.from),
         sender = address(m.sender) || from;
@@ -237,6 +267,13 @@ export async function collectOutlookMailboxMetadata({
           eventType,
           timestamp,
           messageIdHash,
+          ...(valid &&
+          peers.length === 1 &&
+          !owner.has(peers[0]) &&
+          sender === from &&
+          (!sent || m.toRecipients?.length === 1)
+            ? responseLink(m, sent, peers[0], [orgId, tenantHash, user._id])
+            : {}),
           ...(m.conversationId
             ? { threadIdHash: hash(orgId, tenantHash, user._id, m.conversationId) }
             : {}),

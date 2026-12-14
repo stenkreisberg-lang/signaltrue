@@ -16,17 +16,53 @@ export const mailLabels = {
     'Välisaadressile saadetud kirjade osakaal',
     'Sent mail with external recipients',
   ],
+  email_response_minutes: [
+    'Outlook · esimese otsese vastuse mediaanaeg (kuni 7 päeva)',
+    'Outlook · median time to first direct reply within 7 days',
+  ],
 };
 const id = (x) => String(x || '');
 const round = (n) => Math.round(n * 10) / 10;
 const share = (part, total) => (total ? round((part * 100) / total) : null);
 const unique = (rows) => [...new Set(rows.map((r) => id(r.actorUserId)))].sort();
+const replyWindow = 7 * 86400000;
+function firstReplies(events) {
+  const incoming = new Map(),
+    earliest = new Map();
+  for (const row of events) {
+    if (!row.responseKey || row.eventType !== 'email_received') continue;
+    const key = row.responseKey;
+    // Two distinct incoming messages with the same index are ambiguous.
+    if (!incoming.has(key)) incoming.set(key, row);
+    else if (id(incoming.get(key)?._id) !== id(row._id)) incoming.set(key, null);
+  }
+  for (const row of events) {
+    if (!row.responseKey || row.eventType !== 'email_sent') continue;
+    const parent = incoming.get(row.responseKey);
+    if (
+      !parent ||
+      id(row.actorUserId) !== id(parent.actorUserId) ||
+      id(row.teamId) !== id(parent.teamId) ||
+      !row.threadIdHash ||
+      row.threadIdHash !== parent.threadIdHash ||
+      row.messageIdHash === parent.messageIdHash
+    )
+      continue;
+    const delay = row.timestamp - parent.timestamp;
+    const existing = earliest.get(row.responseKey);
+    if (delay > 0 && delay <= replyWindow && (!existing || delay < existing.delay))
+      earliest.set(row.responseKey, { ...row, delay });
+  }
+  return [...earliest.values()];
+}
+
 export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {}, population }) {
   minimum = Math.max(2, Number(minimum) || 2);
   const weekend = new Intl.DateTimeFormat('en-GB', {
     timeZone: schedule.timezone || 'UTC',
     weekday: 'short',
   });
+  const replies = firstReplies(events);
   const samples = weeks.map(({ start, end }) => {
     const covered = cursors.filter(
       (c) => c.eligible && !c.failed && c.from && c.until && c.from <= start && c.until >= end
@@ -46,6 +82,23 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     ];
     const sent = rows.filter((e) => e.eventType === 'email_sent'),
       received = rows.filter((e) => e.eventType === 'email_received');
+    const fullHistory = new Set(
+      covered.filter((c) => +c.from <= +start - replyWindow).map((c) => id(c.actorUserId))
+    );
+    const matched = replies
+      .filter(
+        (r) =>
+          r.timestamp >= start &&
+          r.timestamp < end &&
+          fullHistory.has(id(r.actorUserId)) &&
+          owners.get(id(r.actorUserId)) === id(r.teamId)
+      )
+      .sort((a, b) => a.delay - b.delay);
+    const mid = Math.floor(matched.length / 2);
+    const median =
+      matched.length && fullHistory.size === owners.size
+        ? round((matched[mid].delay + matched[Math.floor((matched.length - 1) / 2)].delay) / 120000)
+        : null;
     const late = sent.filter((e) => isOutsideWorkingHours(e.timestamp, schedule));
     const weekends = sent.filter((e) => ['Sat', 'Sun'].includes(weekend.format(e.timestamp)));
     const known = sent.filter((e) => typeof e.isExternal === 'boolean'),
@@ -76,6 +129,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
       email_sent: point(sent.length, sent),
       email_received: point(received.length, received),
       email_after_hours: part(share(late.length, sent.length), sent, late),
+      email_response_minutes: point(median, matched),
       email_weekend: part(weekends.length, sent, weekends),
       email_external: part(
         known.length === sent.length ? share(external.length, known.length) : null,
@@ -93,7 +147,12 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     const baseline = samples.slice(-5, -1).map((s) => s[key]);
     return {
       key,
-      unit: ['email_after_hours', 'email_external'].includes(key) ? '%' : 'count',
+      unit:
+        key === 'email_response_minutes'
+          ? 'min'
+          : ['email_after_hours', 'email_external'].includes(key)
+            ? '%'
+            : 'count',
       current: current.value,
       previous,
       baseline:
@@ -167,9 +226,11 @@ export async function readMailSeries(
       tenantHash,
       ...(teamId ? { teamId } : {}),
       actorUserId: { $in: cursors.map((c) => c.actorUserId) },
-      timestamp: { $gte: weeks[0].start, $lt: weeks.at(-1).end },
+      timestamp: { $gte: new Date(+weeks[0].start - replyWindow), $lt: weeks.at(-1).end },
     })
-      .select('actorUserId teamId eventType timestamp isExternal')
+      .select(
+        'actorUserId teamId eventType timestamp isExternal responseKey threadIdHash messageIdHash'
+      )
       .limit(100001)
       .maxTimeMS(8000)
       .lean();
