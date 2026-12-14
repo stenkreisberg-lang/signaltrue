@@ -20,8 +20,8 @@ test('saved four-week report uses the chosen group and never turns a flagged val
     baseline: 20,
     unit: 'h',
     sources: ['Outlook'],
-    contributors: 4,
-    population: 4,
+    contributors: 14,
+    population: 14,
     points,
     status: 'review',
   };
@@ -109,7 +109,11 @@ test('saved four-week report uses the chosen group and never turns a flagged val
   await expect(trend.locator('[data-trend-segment="different-coverage"]')).toHaveCount(1);
   await expect(trend.locator('circle')).toHaveCount(3);
   await page.locator('summary').getByText('What does this mean?').click();
-  await expect(page.getByText(/Does not measure attendance/)).toBeVisible();
+  await expect(
+    page.getByText(
+      /Single-participant entries are excluded and overlaps count once\. Attendance is unknown\./
+    )
+  ).toBeVisible();
   const dimensions = await page.evaluate(() => [
     document.documentElement.clientWidth,
     document.documentElement.scrollWidth,
