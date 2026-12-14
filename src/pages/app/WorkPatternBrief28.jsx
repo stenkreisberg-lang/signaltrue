@@ -77,8 +77,8 @@ const names = {
   meeting_hours: [
     'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
     'Scheduled meeting time per calendar contributor',
-    'Kalendris kirjas olnud koosolekutunnid, jagatud mõõdetud kalendrikasutajate arvuga. Ei mõõda tegelikku osalemist.',
-    'Recorded calendar meeting hours divided by the number of contributors. Does not measure attendance.',
+    'Koosolekuaeg kalendrikasutaja kohta. Ühe osalejaga kirjed jäävad välja, kattuv aeg läheb arvesse üks kord. Tegelik osalemine pole teada.',
+    'Scheduled time per calendar contributor. Single-participant entries are excluded and overlaps count once. Attendance is unknown.',
   ],
   focus_time: [
     'Pikemad koosolekuteta ajad kalendris',
@@ -179,6 +179,7 @@ export function WorkPatternBrief28({
   history,
   overview = false,
   supportPreview = false,
+  privacyRestricted = false,
   activityAvailable = false,
   activity = false,
   calendarDiagnostics,
@@ -334,6 +335,14 @@ export function WorkPatternBrief28({
             {until(report.periodEnd, true)}
           </p>
         </header>
+        {privacyRestricted && (
+          <p role="status">
+            {t(
+              'Selle varasema aruande näitajaid ei kuvata, sest rühma suurust ei saa uute privaatsusreeglite järgi kinnitada.',
+              'This archive has no evidence that the figures meet current privacy requirements.'
+            )}
+          </p>
+        )}
         {activityAvailable && (
           <div className="wp28-activity">
             <span>

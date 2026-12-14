@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { recordCollection } from './v5/receipts.js';
+import { policy } from './v5/policy.js';
+const completedReads = new AsyncLocalStorage();
 /**
  * Core Integration Adapters for Slack, Microsoft (Outlook/Teams), and Google Calendar
  *
@@ -323,13 +327,16 @@ class OrgIntegrationAdapter {
 
     try {
       const accessToken = await this.getAccessToken(orgId);
-      const rawEvents = await this.fetchEvents(orgId, accessToken, since, until);
+      const reads = policy(orgId) ? { calendar: [], teams: [], members: [] } : undefined;
+      const rawEvents = await completedReads.run(reads, () => this.fetchEvents(orgId, accessToken, since, until));
+      const persistCoverage = () => recordCollection(orgId, since, until, reads, this.lastFetchSummary?.sources);
 
       console.log(`[${this.source}] Fetched ${rawEvents.length} raw events`);
 
       if (rawEvents.length === 0) {
         await this.updateSyncStatus(orgId, true, 0);
         await this.updateConnectionCoverage(orgId, []);
+        await persistCoverage();
         return {
           success: true,
           source: this.source,
@@ -359,6 +366,7 @@ class OrgIntegrationAdapter {
       // Update sync timestamp in org
       await this.updateSyncStatus(orgId, true, rawEvents.length);
       await this.updateConnectionCoverage(orgId, workEvents);
+      await persistCoverage();
 
       return {
         success: true,
@@ -869,6 +877,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
             _internalUserId: user._id,
           }))
         );
+        completedReads.getStore()?.calendar.push(user._id);
         successCount++;
       } catch (error) {
         if (isUnavailableMicrosoftMailboxError(error)) unavailableCount++;
@@ -952,6 +961,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
               encodeURIComponent(userId) +
               '/chats/getAllMessages?$top=50&$filter=' + filter;
             const messages = await fetchGraphCollection(url, appToken);
+            completedReads.getStore()?.teams.push(user._id);
             return { success: true, messages };
           } catch (error) {
             console.warn(
@@ -1030,6 +1040,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
           `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(microsoftUserId)}/joinedTeams`,
           appToken
         );
+        completedReads.getStore()?.members.push(user._id);
         membershipReads++;
         for (const team of joinedTeams) teamById.set(team.id, team);
       } catch (error) {
@@ -1329,6 +1340,9 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
               mentionedUserHashes: mentionedIds.map((id) => hashMetadata(orgId, id)),
               reactionCount: event.reactions?.length || 0,
               // Do not access or process Teams message bodies.
+              isDeleted: Boolean(event.deletedDateTime),
+              isBot: Boolean(event.from?.application || event.from?.device),
+              automated: Boolean(event.messageType && event.messageType !== 'message'),
               messageType: event.messageType,
               hasAttachment: (event.attachments?.length || 0) > 0,
             },

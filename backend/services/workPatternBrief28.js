@@ -1,3 +1,5 @@
+import { occupied } from './v5/metrics.js';
+import { privateCell } from './v5/policy.js';
 import { readMailSeries } from './outlookMailEvidence.js';
 import { createHash } from 'node:crypto';
 import { describeWorkPatternDecision } from './workPatternDecision.js';
@@ -100,7 +102,7 @@ export function buildRollingWorkPatternSeries({
     weekday: 'short',
   });
   const isWeekend = (event) => ['Sat', 'Sun'].includes(weekday.format(event.timestamp));
-  const privatePart = (events) => events.length > 0 && contributorIds(events).length < minimum;
+  const privatePart = (events) => privateCell(events, minimum);
   const safePartition = (all, part) => {
     const subset = new Set(part);
     return !privatePart(part) && !privatePart(all.filter((e) => !subset.has(e)));
@@ -111,6 +113,7 @@ export function buildRollingWorkPatternSeries({
     const { meetings, exclusion } = filterCalendarEvents(rows.filter(isMeeting));
     const messages = rows.filter((e) => {
       if (e.eventType !== 'message' || !CHAT.includes(e.source)) return false;
+      if (e.metadata?.isBot || e.metadata?.isDeleted || e.metadata?.automated) return false;
       if (!e.externalId) return true;
       const key = e.source + ':' + e.externalId;
       if (dedup.has(key)) return false;
@@ -130,16 +133,17 @@ export function buildRollingWorkPatternSeries({
         : null;
     const teamsLate = outside.filter((e) => e.source === 'microsoft-teams');
     const senders = contributorIds(teams);
-    const teamsObserved = senders.length >= minimum;
+    const teamsObserved = senders.length >= minimum && !privatePart(teams);
     const teamsLateSafe = teamsObserved && safePartition(teams, teamsLate);
     const calendarPeople = contributorIds(meetings);
     const messagingPeople = contributorIds(messages);
-    const calendarObserved = calendarPeople.length >= minimum;
-    const messagingObserved = messagingPeople.length >= minimum;
+    const calendarObserved = calendarPeople.length >= minimum && !privatePart(meetings);
+    const messagingObserved = messagingPeople.length >= minimum && !privatePart(messages);
     // The existing measurement helper only applies a lower bound. Passing the
     // bin's start keeps the bound outside these pre-filtered local dates.
     const calendar = calendarObserved
-      ? computeMeetingMetrics(meetings, start, schedule, { includeGuardCounts: true })
+      ? {...computeMeetingMetrics(meetings, start, schedule, { includeGuardCounts: true }),
+        ...occupied(meetings,{start,end},schedule)}
       : null;
     const sample = (value, actors, evidence, flagged = false) => ({
       value: Number.isFinite(value) ? round(value) : null,
@@ -168,7 +172,7 @@ export function buildRollingWorkPatternSeries({
     );
     const otherActors = contributorIds(meetings.filter((e) => e.metadata?.isRecurring !== true));
     const showBreakdown =
-      calendar && recurringActors.length >= minimum && otherActors.length >= minimum;
+      calendar && recurringActors.length >= minimum && otherActors.length >= minimum && safePartition(meetings, meetings.filter(e=>e.metadata?.isRecurring));
     return {
       start,
       end,
@@ -352,7 +356,7 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
         'eventType',
         'timestamp',
         'externalId',
-        'metadata.eventSource',
+        'metadata.eventSource', 'metadata.isDeleted', 'metadata.isBot', 'metadata.automated',
         'metadata.startTime',
         'metadata.endTime',
         'metadata.durationMinutes',
@@ -363,7 +367,7 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
         'metadata.isFreeCalendarEvent',
         'metadata.isFocusBlock',
         'metadata.isRecurring',
-        'metadata.attendeeResponseStatus',
+        'metadata.attendeeResponseStatus','metadata.attendeeCount',
       ].join(' ')
     )
     .limit(ROW_CAP + 1)
@@ -418,7 +422,7 @@ export async function readScopeActivity(
       workdayStart: org.settings.workdayStart || '09:00',
       workdayEnd: org.settings.workdayEnd || '17:00',
     };
-    minimum = Math.max(2, minimum, org.settings.minTeamSize || 2);
+    minimum = Math.max(10, minimum, org.settings.minTeamSize || 2);
     const { people, managerIds } = await workloadRoster(orgId, org);
     const ids = people
       .filter((p) => !teamId || (id(p.teamId) === id(teamId) && !managerIds.has(id(p._id))))
@@ -451,7 +455,7 @@ async function generatePayload(org, reference, audit = false) {
     workdayEnd: org.settings?.workdayEnd || '17:00',
   };
   const weeks = rollingReportingWeeks(reference, schedule.timezone);
-  const minimum = Math.max(2, Number(org.settings?.minTeamSize) || 2);
+  const minimum = Math.max(10, Number(org.settings?.minTeamSize) || 2);
   const { people, managerIds } = await workloadRoster(org._id, org);
   const events = await readEvents(
     org._id,
@@ -474,7 +478,7 @@ async function generatePayload(org, reference, audit = false) {
         periods: internalCalendarExclusions.filter((item) => +item.start >= +weeks.at(-4).start),
       };
     }
-    return { key: kind, ...series };
+    return { key: kind, protectedMinimum: minimum, ...series };
   };
   const allIds = people.map((u) => id(u._id));
   async function mail(members) {

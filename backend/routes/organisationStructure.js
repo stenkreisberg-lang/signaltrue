@@ -50,8 +50,8 @@ router.get('/', async (req, res, next) => {
     }
     const memberCounts = new Map();
     for (const person of people) memberCounts.set(ident(person.teamId), (memberCounts.get(ident(person.teamId)) || 0) + 1);
-    const minimum = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
-    const teamMinimum = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
+    const minimum = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
+    const teamMinimum = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
     const qaCopy = weeklyQACopyConfig();
     return privacy(res).json({
       organisation: { name: org?.name || '', timezone: org?.settings?.timezone || 'UTC', minimum, teamMinimum,
@@ -175,7 +175,7 @@ router.patch('/people/:userId', async (req, res, next) => {
       person.teamId = teamId;
       person.hrStructure = { teamVerifiedAt: effective, verifiedBy: req.structureAdmin._id };
       await person.save();
-      await refreshTeamSizes(orgId, Math.max(2, Number((await Organization.findById(orgId).select('settings.minTeamSize').lean())?.settings?.minTeamSize) || 2));
+      await refreshTeamSizes(orgId, Math.max(10, Number((await Organization.findById(orgId).select('settings.minTeamSize').lean())?.settings?.minTeamSize) || 2));
     }
     // Historical WorkEvent team attribution remains unchanged. This preserves
     // the period in which the underlying work actually happened.

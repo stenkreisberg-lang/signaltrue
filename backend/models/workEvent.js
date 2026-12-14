@@ -180,6 +180,9 @@ const workEventSchema = new mongoose.Schema(
       isCancelled: Boolean, // cancelled before it ran
       isFreeCalendarEvent: Boolean, // Outlook event is marked free
       isRescheduled: Boolean, // rescheduled from original time
+      isDeleted: Boolean,
+      isBot: Boolean,
+      automated: Boolean,
       attendeeCount: Number, // total attendee count
       internalAttendeeCount: Number, // internal-only attendees
       externalAttendeeCount: Number, // external attendees

@@ -1,5 +1,5 @@
 import { localRollingWindow } from '../utils/reportingPeriods.js';
-export const LOCAL_WINDOW = 'rolling7-local-filtered-v3';
+export const LOCAL_WINDOW = 'rolling7-local-occupied-v5';
 export const UTC_WINDOW = 'rolling7-calendar-days-v2';
 export const CAL = ['microsoft-outlook', 'google-calendar', 'microsoft-teams'];
 export const CHAT = ['microsoft-teams', 'slack', 'google-chat'];
@@ -56,6 +56,7 @@ export const isMeeting = (event) => {
   return (
     event.eventType === 'meeting' &&
     CAL.includes(event.source) &&
+    !(Number.isFinite(m.attendeeCount)&&m.attendeeCount<2) &&
     !m.isCancelled &&
     !m.isAllDay &&
     !m.isFreeCalendarEvent &&
@@ -73,6 +74,6 @@ export function localEvidence(events, date, schedule) {
     (e) => +new Date(e.timestamp) >= +start && +new Date(e.timestamp) < +end
   );
   const { meetings, exclusion } = filterCalendarEvents(inPeriod.filter(isMeeting));
-  const messages = inPeriod.filter((e) => e.eventType === 'message' && CHAT.includes(e.source));
+  const messages = inPeriod.filter((e) => e.eventType === 'message' && CHAT.includes(e.source) && !e.metadata?.isBot && !e.metadata?.isDeleted && !e.metadata?.automated);
   return { start, end, meetings, messages, exclusion };
 }

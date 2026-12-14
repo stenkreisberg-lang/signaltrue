@@ -692,8 +692,8 @@ function CurrentManagerDashboard() {
               </summary>
               <p className="my-3 text-sm text-slate-600">
                 {et
-                  ? 'Nendes aruannetes on oma mõõdikud ja otsuste järelkontroll. Töökoormuse valik „Arvesta mind“ neid ei muuda.'
-                  : 'These separate reports have their own measures and decision follow-up. The workload setting “Include me” does not change them.'}
+                  ? 'Nendes aruannetes on oma mõõdikud ja otsuste järelkontroll.'
+                  : 'These separate reports have their own measures and decision follow-up.'}
               </p>
               <TeamReport
                 key={selected}

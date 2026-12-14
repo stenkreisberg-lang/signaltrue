@@ -64,9 +64,9 @@ function channelMessage(channelHash, actorUserId, index) {
 function baseData() {
   const teams = [team('eng', 'Engineering'), team('product', 'Product'), team('sales', 'Sales')];
   const users = [
-    ...Array.from({ length: 8 }, (_, index) => user(`e${index + 1}`, 'eng')),
-    ...Array.from({ length: 8 }, (_, index) => user(`p${index + 1}`, 'product')),
-    ...Array.from({ length: 8 }, (_, index) => user(`s${index + 1}`, 'sales')),
+    ...Array.from({ length: 12 }, (_, index) => user(`e${index + 1}`, 'eng')),
+    ...Array.from({ length: 12 }, (_, index) => user(`p${index + 1}`, 'product')),
+    ...Array.from({ length: 12 }, (_, index) => user(`s${index + 1}`, 'sales')),
   ];
   const units = users.map((item) => ({ userId: item._id, teamId: item.teamId, effectiveTo: null }));
   units.find((item) => item.userId === 'p1').managerUserId = 'e1';
@@ -99,8 +99,8 @@ describe('Work Network analysis', () => {
 
 
   test('overlays formal links and identifies cross-team dependencies without inventing concentration', () => {
-    const formalParticipants = ['e1', 'e2', 'e3', 'e4', 'p1', 'p2', 'p3', 'p4'];
-    const hiddenParticipants = ['e1', 'e2', 'e3', 'e4', 's1', 's2', 's3', 's4'];
+    const formalParticipants = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'p1', 'p2', 'p3', 'p4'];
+    const hiddenParticipants = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 's1', 's2', 's3', 's4'];
     const currentEvents = [
       ...meetingCopies('formal-1', formalParticipants),
       ...meetingCopies('formal-2', formalParticipants),
@@ -140,7 +140,7 @@ describe('Work Network analysis', () => {
   });
 
   test('answers meeting demand and decline-friction questions at team level', () => {
-    const participants = ['e1', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+    const participants = ['e1', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10'];
     const responses = Object.fromEntries(
       participants.slice(1).map((participant) => [participant, 'declined'])
     );
@@ -155,9 +155,9 @@ describe('Work Network analysis', () => {
     const edge = result.actualEdges.find((item) => item.teamBName === 'Sales');
 
     expect(result.readiness.ready).toBe(true);
-    expect(engineeringDemand.sentInviteCount).toBe(16);
-    expect(engineeringDemand.sentAttendeeHours).toBe(8);
-    expect(salesDemand.receivedInviteCount).toBe(16);
+    expect(engineeringDemand.sentInviteCount).toBe(20);
+    expect(engineeringDemand.sentAttendeeHours).toBe(10);
+    expect(salesDemand.receivedInviteCount).toBe(20);
     expect(salesDemand.declineRate).toBe(1);
     expect(edge.dominantDirection).toMatchObject({
       fromTeamName: 'Engineering',
@@ -194,7 +194,7 @@ describe('Work Network analysis', () => {
   });
 
   test('separates calendar from chat and never borrows the calendar contributor count for chat', () => {
-    const people = ['e1', 'e2', 'e3', 'p1', 'p2', 'p3'];
+    const people = ['e1', 'e2', 'e3', 'p1', 'p2', 'p3', 'e5', 'e6', 'p4', 'p5'];
     const currentEvents = [
       ...meetingCopies('a', people),
       ...meetingCopies('b', people),
@@ -216,8 +216,8 @@ describe('Work Network analysis', () => {
     });
 
     const sameVolumeDifferentPeople = [
-      ...meetingCopies('changed-a', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3']),
-      ...meetingCopies('changed-b', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3']),
+      ...meetingCopies('changed-a', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3', 'e5', 'e6', 'p4', 'p5']),
+      ...meetingCopies('changed-b', ['e1', 'e2', 'e4', 'p1', 'p2', 'p3', 'e5', 'e6', 'p4', 'p5']),
     ];
     expect(
       analyze({ currentEvents, previousEvents: sameVolumeDifferentPeople }).actualEdges[0]
@@ -226,17 +226,17 @@ describe('Work Network analysis', () => {
   });
 
   test('reports sufficiently supported chat activity without inventing meeting hours', () => {
-    const actors = ['e1', 'e2', 'e3', 'e4', 'p1', 'p2', 'p3', 'p4', 'e1', 'p1'];
+    const actors = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'p1', 'p2', 'p3', 'p4', 'e1', 'p1'];
     const currentEvents = actors.map((actor, index) => channelMessage('working', actor, index));
     expect(analyze({ currentEvents }).actualEdges[0]).toMatchObject({
       meetingEvidence: null,
-      messageEvidence: { value: 10, difference: null, sourceLabels: ['Slack'] },
+      messageEvidence: { value: 12, difference: null, sourceLabels: ['Slack'] },
     });
   });
 
   test('suppresses the observed map when user-to-team coverage is below 80%', () => {
     const data = baseData();
-    const unmapped = Array.from({ length: 8 }, (_, index) => user(`u${index + 1}`, null));
+    const unmapped = Array.from({ length: 12 }, (_, index) => user(`u${index + 1}`, null));
     const result = analyze({
       ...data,
       users: [...data.users, ...unmapped],
@@ -253,7 +253,7 @@ describe('Work Network analysis', () => {
     expect(readWorkNetworkMetric(result, 'outsideTeamShare', ['eng'])).toBeNull();
   });
 
-  test('reports a team pair with four contributors under the unified two-person minimum', () => {
+  test('suppresses a team pair with four contributors', () => {
     const participants = ['e1', 'e2', 'p1', 'p2'];
     const currentEvents = [
       ...meetingCopies('small-1', participants),
@@ -263,9 +263,8 @@ describe('Work Network analysis', () => {
     const result = analyze({ currentEvents });
 
     expect(result.readiness.ready).toBe(true);
-    expect(result.actualEdges).toHaveLength(1);
-    expect(result.actualEdges[0].contributorCount).toBe(4);
-    expect(result.summary.suppressedConnections).toBe(0);
+    expect(result.actualEdges).toHaveLength(0);
+    expect(result.summary.suppressedConnections).toBe(1);
   });
 
   test('grades rechecks in the correct direction for each network metric', () => {

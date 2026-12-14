@@ -51,13 +51,13 @@ async function seedOrg() {
   const teamA = await Team.create({ name: 'Engineering', orgId: org._id });
   const catchAll = await Team.create({ name: 'Unassigned', orgId: org._id });
   const users = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 15; i++) {
     users.push(
       await User.create({
         email: `u${i}@test.io`,
         name: `User ${i}`,
         orgId: org._id,
-        teamId: i < 8 ? teamA._id : catchAll._id,
+        teamId: i < 12 ? teamA._id : catchAll._id,
         role: 'team_member',
         accountStatus: 'pending',
       })
@@ -137,7 +137,7 @@ describe('hard readiness gate (setup mode)', () => {
 
   test('partial represented users can still produce a full report when events are attributed', async () => {
     const { org, teamA, users } = await seedOrg();
-    await seedMeetingEvents(org, teamA, users, 8);
+    await seedMeetingEvents(org, teamA, users, 12);
 
     const html = await generateWeeklyBrief(org._id);
 
@@ -161,7 +161,7 @@ describe('small teams use the same metrics and source-coverage rules', () => {
       orgId: org._id, teamId: smallTeam._id,
       role: 'team_member', accountStatus: 'pending',
     })));
-    await seedMeetingEvents(org, teamA, users, 8);
+    await seedMeetingEvents(org, teamA, users, 12);
 
     const html = await generateWeeklyBrief(org._id);
     const snapshot = await WeeklyBriefSnapshot.findOne({ orgId: org._id }).lean();
@@ -169,11 +169,11 @@ describe('small teams use the same metrics and source-coverage rules', () => {
     expect(snapshot.reportMode).toBe('full');
     expect(snapshot.payload.coverage.mappingCoveragePct).toBe(100);
     const operations = snapshot.payload.teamReadiness.find(item => item.teamName === 'Operations');
-    expect(operations.status).toBe('Not enough mapped activity');
+    expect(operations.status).toBe('Suppressed');
     expect(html).toContain('Weekly Intelligence Brief');
   });
 
-  test('a four-person team with mapped events receives normal full report without invented confidence', async () => {
+  test('a four-person team stays below publication threshold', async () => {
     const org = await Organization.create({name:'Small Teams',industry:'Other'});
     const team = await Team.create({name:'Small Team',orgId:org._id});
     const users = await User.insertMany(Array.from({length:4}, (_, i) => ({
@@ -182,11 +182,11 @@ describe('small teams use the same metrics and source-coverage rules', () => {
     })));
     await seedMeetingEvents(org,team,users,4);
     const html = await generateWeeklyBrief(org._id);
-    expect(html).toContain('Weekly Intelligence Brief');
+    expect(html).not.toContain('Weekly Intelligence Brief');
     const snapshot = await WeeklyBriefSnapshot.findOne({orgId:org._id}).lean();
-    expect(snapshot.reportMode).toBe('full');
+    expect(snapshot.reportMode).toBe('setup');
     expect(snapshot.payload.coverage.mappingCoveragePct).toBe(100);
-    expect(html).toContain('Insufficient data');
+    expect(html).not.toContain('Week-over-week comparison');
   });
 });
 
@@ -194,10 +194,10 @@ describe('full report mode', () => {
   async function seedFullOrg() {
     const seeded = await seedOrg();
     const { org, teamA, catchAll } = seeded;
-    // 8/10 users mapped and the only eligible named team is ready → full report
-    await seedMeetingEvents(org, teamA, seeded.users, 8);
+    // 12/15 users mapped and the only eligible named team is ready → full report
+    await seedMeetingEvents(org, teamA, seeded.users, 12);
     await WorkEvent.insertMany(
-      seeded.users.slice(0, 8).flatMap((user, userIndex) => [
+      seeded.users.slice(0, 12).flatMap((user, userIndex) => [
         {
           orgId: org._id,
           source: 'microsoft-outlook',
@@ -242,7 +242,7 @@ describe('full report mode', () => {
       orgId: org._id,
       teamId,
       weekStart: new Date(daysAgo(6)).toISOString().slice(0, 10),
-      activePeopleCount: 8,
+      activePeopleCount: 12,
       engagementStrainRisk: 60,
       engagementConditionsScore: 40,
       riskState: 'strain',

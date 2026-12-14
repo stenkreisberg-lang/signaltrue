@@ -305,7 +305,7 @@ export async function getReportTrendSeries(orgId, now = new Date(), { includeTea
     .sort((a, b) => Number(b.sustained) - Number(a.sustained) || Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
   org.method += ' Participant-hours and calendar-availability hours are divided by distinct represented calendar actors in each same seven-day window. Legacy and corrected calculation versions are never mixed.';
   if (!includeTeams) return { ...org, annotations: buildTimelineAnnotations({ contexts, now }), teams: [] };
-  const floor = Math.max(2, Number(minimumGroupSize) || 2);
+  const floor = Math.max(10, Number(minimumGroupSize) || 10);
   // The unique-person denominator must use the SAME rolling seven days as
   // the sampled metric; grouping on calendar Mon–Sun would be wrong for a
   // Wednesday or Friday source snapshot.

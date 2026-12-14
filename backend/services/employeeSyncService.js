@@ -64,7 +64,7 @@ function pickCanonicalUser(users, eventCounts) {
 export async function mergeDuplicateEmployees(orgId, options = {}) {
   const { dryRun = false, protectedUserId = null } = options;
   const org = await Organization.findById(orgId);
-  const minimumTeamSize = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
+  const minimumTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
   const orgDomain = resolveOrgWorkDomain(org);
 
   const users = await User.find({ orgId, isMasterAdmin: { $ne: true } });
@@ -293,7 +293,7 @@ export async function refreshTeamSizes(orgId, minimumTeamSize) {
         $set: {
           'metadata.actualSize': actualSize,
           analyticsEnabled: actualSize >= minimumTeamSize,
-          operationalTeamEligible: actualSize >= Math.max(2, minimumTeamSize),
+          operationalTeamEligible: actualSize >= Math.max(10, minimumTeamSize),
         },
       });
     })
@@ -351,7 +351,7 @@ export async function remapWorkEventTeams(orgId) {
 export async function cleanupInvalidEmployees(orgId, options = {}) {
   const { protectedUserId = null, dryRun = false, sources = null } = options;
   const org = await Organization.findById(orgId);
-  const minimumTeamSize = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
+  const minimumTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
   const orgDomain = resolveOrgWorkDomain(org);
   const userQuery = { orgId, isMasterAdmin: { $ne: true } };
   if (Array.isArray(sources) && sources.length > 0) {
@@ -1193,7 +1193,7 @@ export async function syncEmployeesFromMicrosoft(orgId, accessTokenOverride = nu
     });
     const invalidCleanup = await cleanupInvalidEmployees(orgId, { sources: ['microsoft'] });
     await Team.updateMany({ orgId, isActive: { $exists: false } }, { $set: { isActive: true } });
-    await refreshTeamSizes(orgId, Math.max(2, org.settings?.minTeamSize ?? 2));
+    await refreshTeamSizes(orgId, Math.max(10, org.settings?.minTeamSize ?? 2));
     const eventRemap = await remapWorkEventTeams(orgId);
 
     console.log('[EmployeeSync] Microsoft sync complete:', {

@@ -300,7 +300,7 @@ router.put(
       );
 
       const org = await Organization.findById(user.orgId).select('settings.minTeamSize').lean();
-      const minTeamSize = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
+      const minTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
       await refreshTeamSizes(user.orgId, minTeamSize);
 
       res.json({

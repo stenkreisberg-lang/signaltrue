@@ -197,9 +197,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
   const [results, setResults] = useState(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [includeMe, setIncludeMe] = useState(false);
   const summaryId = useId();
-  const scopeId = useId();
   const endpoint = executive
     ? '/manager-intelligence/me/leadership-workload'
     : '/manager-intelligence/teams/' + teamId + '/workload';
@@ -233,13 +231,9 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
 
   const groups = {
     team: t('My team excluding me', 'Minu tiim ilma minuta'),
-    teamIncludingMe: t('My team including me', 'Minu tiim koos minuga'),
-    personal: t('My results', 'Minu näitajad'),
     company: t('Whole organisation', 'Kogu organisatsioon'),
-    managers: t('Managers as one team', 'Juhtide tiim'),
   };
-  const teamGroup = includeMe ? 'teamIncludingMe' : 'team';
-  const finding = results && mainFinding(results, executive ? ['company', 'managers'] : ['team']);
+  const finding = results && mainFinding(results, executive ? ['company'] : ['team']);
   const noData = t('Not enough data', 'Andmeid pole piisavalt');
 
   const metricLabel = (metric, personal, short = false) => {
@@ -247,7 +241,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
       if (short) return t('Calendar meeting time', 'Koosolekuaeg kalendris');
       return personal
         ? t('My calendar meeting hours', 'Minu koosolekuaeg kalendris')
-        : t('Calendar meeting hours per person with data', 'Koosolekuaeg kalendris kasutaja kohta');
+        : t('Scheduled meeting time per person with data', 'Koosolekuaeg kalendris kasutaja kohta');
     }
     if (short) return t('Messages sent', 'Saadetud sõnumid');
     return personal
@@ -340,7 +334,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
   };
 
   const weeks = results?.weeks || [];
-  const groupKeys = executive ? ['company', 'managers'] : [teamGroup, 'personal'];
+  const groupKeys = executive ? ['company'] : ['team'];
   const workloadCard = (key) => {
     const latest = weeks.at(-1);
     const personal = key === 'personal';
@@ -434,25 +428,6 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                 'Juhid kuuluvad ka kogu organisatsiooni koondisse.'
               )}
             </p>
-          )}
-          {!executive && (
-            <div className="space-y-1 rounded-lg border border-slate-200 p-3">
-              <label className="flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={includeMe}
-                  aria-describedby={scopeId}
-                  onChange={(event) => setIncludeMe(event.target.checked)}
-                />
-                {t('Include me in the team workload cards', 'Arvesta mind tiimi töökoormuses')}
-              </label>
-              <p id={scopeId} className="text-sm text-slate-600">
-                {t(
-                  'Changes the team figures and team trend below. Your own figures and the weekly summary stay the same.',
-                  'Muudab allpool tiimi arve ja joont. Sinu näitajad ja nädala kokkuvõte jäävad samaks.'
-                )}
-              </p>
-            </div>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
             {groupKeys.map((key) => (

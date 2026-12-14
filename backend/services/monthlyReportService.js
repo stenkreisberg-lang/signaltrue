@@ -1,3 +1,4 @@
+import { supplement } from './v5/report.js';
 import {readScopeActivity} from './workPatternBrief28.js';
 import {rollingReportingWeeks} from '../utils/reportingPeriods.js';
 import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
@@ -913,7 +914,7 @@ export async function sendMonthlyReportEmail(orgId, report, { previewOnly = fals
     year: 'numeric',
   });
   const subject = `${previewOnly ? 'PREVIEW - ' : ''}${monthlyTitle(org, report)} - ${org.name} - ${periodLabel}`;
-  const html = generateMonthlyEmailHTML({ org, report });
+  const html = await supplement(generateMonthlyEmailHTML({ org, report }),orgId,'leadership',org.settings?.reportLanguage,org.settings?.timezone||'UTC');
 
   // Match the HR-approved organisation-wide weekly report recipient policy.
   const recipients = previewOnly ? [] : await currentReportRecipients(orgId);

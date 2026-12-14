@@ -336,5 +336,5 @@ export async function loadManagerRoster(req) {
 }
 export async function resolveOrgMinimum(orgId) {
   const org = await Organization.findById(orgId).select('settings.minTeamSize settings.timezone settings.reportLanguage').lean();
-  return {minimum:Math.max(2,Number(org?.settings?.minTeamSize)||2),locale:org?.settings?.reportLanguage || (org?.settings?.timezone === 'Europe/Tallinn' ? 'et' : 'en'),timezone:org?.settings?.timezone||'UTC'};
+  return {minimum:Math.max(10,Number(org?.settings?.minTeamSize)||2),locale:org?.settings?.reportLanguage || (org?.settings?.timezone === 'Europe/Tallinn' ? 'et' : 'en'),timezone:org?.settings?.timezone||'UTC'};
 }

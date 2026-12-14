@@ -28,7 +28,7 @@ describe('refreshTeamSizes MongoDB tenant identity', () => {
       $set: {
         'metadata.actualSize': 2,
         analyticsEnabled: true,
-        operationalTeamEligible: true,
+        operationalTeamEligible: false,
       },
     });
   });

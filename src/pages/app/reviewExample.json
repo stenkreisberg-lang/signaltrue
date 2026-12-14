@@ -1,0 +1,1718 @@
+{
+  "groups": [
+    {
+      "id": "sample",
+      "name": "Atlas",
+      "version": "5.0.0",
+      "role": "hr",
+      "timezone": "Europe/Tallinn",
+      "completed": 0,
+      "definitions": {
+        "scheduled": {
+          "id": "scheduled",
+          "source": "calendar",
+          "version": "5.0.0",
+          "name": { "en": "Scheduled meeting time", "et": "Kalendrisse märgitud koosolekuaeg" },
+          "definition": {
+            "en": "Scheduled minutes per observed person. Attendance is unknown.",
+            "et": "Minutid inimese kohta. Osalemine pole teada."
+          },
+          "unit": "min",
+          "formula": "sum(union minutes) / observed person-weeks",
+          "permission": "Calendars.Read + User.Read.All / calendar.readonly",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-calendarview",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 60,
+          "relative": 0.2,
+          "limitation": "Scheduled only. No attendance or concentration."
+        },
+        "short": {
+          "id": "short",
+          "source": "calendar",
+          "version": "5.0.0",
+          "name": { "en": "Back-to-back transitions", "et": "Järjestikuste koosolekute osakaal" },
+          "definition": {
+            "en": "Share of same-day transitions within the configured gap.",
+            "et": "Lühikese pausiga üleminekute osakaal samal päeval."
+          },
+          "unit": "%",
+          "formula": "100 × short gaps / all same-day transitions between disjoint blocks",
+          "permission": "Calendars.Read + User.Read.All / calendar.readonly",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-calendarview",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 5,
+          "relative": 0.2,
+          "limitation": "Scheduled only. No attendance or concentration."
+        },
+        "gaps": {
+          "id": "gaps",
+          "source": "calendar",
+          "version": "5.0.0",
+          "name": { "en": "Meeting-free intervals", "et": "Koosolekuteta ajavahemikud" },
+          "definition": {
+            "en": "Long intervals in the agreed schedule without meetings.",
+            "et": "Pikemad koosolekuteta ajavahemikud kokkulepitud tööajal."
+          },
+          "unit": "count",
+          "formula": "count(free intervals ≥ threshold)",
+          "permission": "Calendars.Read + User.Read.All / calendar.readonly",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-calendarview",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 5,
+          "relative": 0.2,
+          "limitation": "Scheduled only. No attendance or concentration."
+        },
+        "free": {
+          "id": "free",
+          "source": "calendar",
+          "version": "5.0.0",
+          "name": { "en": "Meeting-free calendar time", "et": "Koosolekuteta aeg kalendris" },
+          "definition": {
+            "en": "Available calendar minutes across the group. Concentration is unknown.",
+            "et": "Rühma vabad minutid kalendris. Keskendumist ei mõõdeta."
+          },
+          "unit": "min",
+          "formula": "sum(minutes in eligible gaps)",
+          "permission": "Calendars.Read + User.Read.All / calendar.readonly",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-calendarview",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 120,
+          "relative": 0.2,
+          "limitation": "Scheduled only. No attendance or concentration."
+        },
+        "received": {
+          "id": "received",
+          "source": "mail",
+          "version": "5.0.0",
+          "name": { "en": "Outlook received", "et": "Outlookis saadud kirjad" },
+          "definition": {
+            "en": "Received copies. Excluded from activity.",
+            "et": "Saadud kirjad ei lähe tegevusena arvesse."
+          },
+          "unit": "count",
+          "formula": "count(distinct received copies)",
+          "permission": "Mail.ReadBasic.All",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-messages",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 20,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "teams": {
+          "id": "teams",
+          "source": "teams",
+          "version": "5.0.0",
+          "name": { "en": "Teams chat · sent", "et": "Teamsi vestlus · saadetud" },
+          "definition": {
+            "en": "Recorded sends by eligible people.",
+            "et": "Rühma liikmete saadetud kirjade või sõnumite arv."
+          },
+          "unit": "count",
+          "formula": "count(distinct sent events)",
+          "permission": "Chat.Read.All",
+          "reference": "https://learn.microsoft.com/graph/api/resources/chatmessage",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 20,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "teamsOutside": {
+          "id": "teamsOutside",
+          "source": "teams",
+          "version": "5.0.0",
+          "name": {
+            "en": "Teams chat · sent outside agreed hours",
+            "et": "Teamsi vestlus · saadetud väljaspool tööaega"
+          },
+          "definition": {
+            "en": "Sends outside agreed hours. No assumption about overtime.",
+            "et": "Saatmine väljaspool kokkulepitud aega ei tõenda ületööd."
+          },
+          "unit": "count",
+          "formula": "count(sent outside effective schedule)",
+          "permission": "Chat.Read.All",
+          "reference": "https://learn.microsoft.com/graph/api/resources/chatmessage",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 5,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "teamsShare": {
+          "id": "teamsShare",
+          "source": "teams",
+          "version": "5.0.0",
+          "name": {
+            "en": "Teams chat · outside hours",
+            "et": "Teamsi vestlus · väljaspool tööaega"
+          },
+          "definition": {
+            "en": "Share of sends outside agreed hours.",
+            "et": "Väljaspool kokkulepitud aega saadetu osakaal."
+          },
+          "unit": "%",
+          "formula": "100 × outside / sent",
+          "permission": "Chat.Read.All",
+          "reference": "https://learn.microsoft.com/graph/api/resources/chatmessage",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 3,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "mail": {
+          "id": "mail",
+          "source": "mail",
+          "version": "5.0.0",
+          "name": { "en": "Outlook · sent", "et": "Outlook · saadetud" },
+          "definition": {
+            "en": "Recorded sends by eligible people.",
+            "et": "Rühma liikmete saadetud kirjade või sõnumite arv."
+          },
+          "unit": "count",
+          "formula": "count(distinct sent events)",
+          "permission": "Mail.ReadBasic.All",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-messages",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 20,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "mailOutside": {
+          "id": "mailOutside",
+          "source": "mail",
+          "version": "5.0.0",
+          "name": {
+            "en": "Outlook · sent outside agreed hours",
+            "et": "Outlook · saadetud väljaspool tööaega"
+          },
+          "definition": {
+            "en": "Sends outside agreed hours. No assumption about overtime.",
+            "et": "Saatmine väljaspool kokkulepitud aega ei tõenda ületööd."
+          },
+          "unit": "count",
+          "formula": "count(sent outside effective schedule)",
+          "permission": "Mail.ReadBasic.All",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-messages",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 5,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        },
+        "mailShare": {
+          "id": "mailShare",
+          "source": "mail",
+          "version": "5.0.0",
+          "name": { "en": "Outlook · outside hours", "et": "Outlook · väljaspool tööaega" },
+          "definition": {
+            "en": "Share of sends outside agreed hours.",
+            "et": "Väljaspool kokkulepitud aega saadetu osakaal."
+          },
+          "unit": "%",
+          "formula": "100 × outside / sent",
+          "permission": "Mail.ReadBasic.All",
+          "reference": "https://learn.microsoft.com/graph/api/user-list-messages",
+          "coverage": 0.8,
+          "minimum": 10,
+          "kind": "descriptive",
+          "direction": "context",
+          "comparison": "weekly median and MAD, experimental",
+          "absolute": 3,
+          "relative": 0.2,
+          "limitation": "Recorded events only. No effort, intent or expectation inferred."
+        }
+      },
+      "quality": {
+        "scheduled": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "short": {
+          "reason": "zero",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "gaps": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "free": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "received": {
+          "reason": "zero",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "teams": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "teamsOutside": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "teamsShare": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "channel": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "channelOutside": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "channelShare": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "slack": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "slackOutside": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "slackShare": {
+          "reason": "unsupported",
+          "permission": null,
+          "complete": false,
+          "refresh": null,
+          "schedule": false,
+          "eligible": null,
+          "observed": null,
+          "coverage": null
+        },
+        "mail": {
+          "reason": "available",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "mailOutside": {
+          "reason": "zero",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        },
+        "mailShare": {
+          "reason": "zero",
+          "permission": true,
+          "complete": true,
+          "refresh": "2026-12-13T22:00:00.000Z",
+          "schedule": true,
+          "eligible": 16,
+          "observed": 16,
+          "coverage": 100
+        }
+      },
+      "cards": [
+        {
+          "key": "scheduled",
+          "status": "persistent",
+          "value": 680,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            {
+              "start": "2026-06-14T21:00:00.000Z",
+              "end": "2026-06-21T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-06-21T21:00:00.000Z",
+              "end": "2026-06-28T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-07-05T21:00:00.000Z",
+              "end": "2026-07-12T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-07-12T21:00:00.000Z",
+              "end": "2026-07-19T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-07-26T21:00:00.000Z",
+              "end": "2026-08-02T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-08-02T21:00:00.000Z",
+              "end": "2026-08-09T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-08-16T21:00:00.000Z",
+              "end": "2026-08-23T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-08-23T21:00:00.000Z",
+              "end": "2026-08-30T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-09-06T21:00:00.000Z",
+              "end": "2026-09-13T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-09-13T21:00:00.000Z",
+              "end": "2026-09-20T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-09-27T21:00:00.000Z",
+              "end": "2026-10-04T21:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-10-04T21:00:00.000Z",
+              "end": "2026-10-11T21:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-10-18T21:00:00.000Z",
+              "end": "2026-10-25T22:00:00.000Z",
+              "value": 500
+            },
+            {
+              "start": "2026-10-25T22:00:00.000Z",
+              "end": "2026-11-01T22:00:00.000Z",
+              "value": 530
+            },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 860
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 800
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 830
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 860
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 650
+            },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 680 }
+          ],
+          "baseline": {
+            "center": 530,
+            "mad": 30,
+            "start": "2026-08-02T21:00:00.000Z",
+            "end": "2026-10-25T22:00:00.000Z",
+            "n": 12,
+            "limit": 133.434
+          },
+          "delta": 150,
+          "relative": 28.3,
+          "review": {
+            "id": "example0",
+            "revision": 0,
+            "status": "evaluating",
+            "action": {
+              "template": "meetings",
+              "owner": "manager",
+              "start": "2026-11-16",
+              "review": "2026-12-21",
+              "direction": "down"
+            },
+            "independent": "confirmed",
+            "reviewed": true,
+            "evaluation": {
+              "pre": 665,
+              "two": { "delta": 180, "result": "deteriorated" },
+              "four": { "delta": 90, "result": "unclear" },
+              "due": false,
+              "complete": false
+            }
+          }
+        },
+        {
+          "key": "teamsOutside",
+          "status": "persistent",
+          "value": 320,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 80 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 80 },
+            { "start": "2026-06-28T21:00:00.000Z", "end": "2026-07-05T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-19T21:00:00.000Z", "end": "2026-07-26T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-09T21:00:00.000Z", "end": "2026-08-16T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-30T21:00:00.000Z", "end": "2026-09-06T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-20T21:00:00.000Z", "end": "2026-09-27T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-11T21:00:00.000Z", "end": "2026-10-18T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 80 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 80 },
+            { "start": "2026-11-01T22:00:00.000Z", "end": "2026-11-08T22:00:00.000Z", "value": 80 },
+            { "start": "2026-11-08T22:00:00.000Z", "end": "2026-11-15T22:00:00.000Z", "value": 80 },
+            { "start": "2026-11-15T22:00:00.000Z", "end": "2026-11-22T22:00:00.000Z", "value": 80 },
+            { "start": "2026-11-22T22:00:00.000Z", "end": "2026-11-29T22:00:00.000Z", "value": 80 },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 320
+            },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 320 }
+          ],
+          "baseline": {
+            "center": 80,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 16
+          },
+          "delta": 240,
+          "relative": 300,
+          "review": {
+            "id": "example1",
+            "revision": 0,
+            "status": "persistent",
+            "action": null,
+            "reviewed": false,
+            "evaluation": null
+          }
+        },
+        {
+          "key": "mail",
+          "status": "persistent",
+          "value": 880,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            {
+              "start": "2026-06-14T21:00:00.000Z",
+              "end": "2026-06-21T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-06-21T21:00:00.000Z",
+              "end": "2026-06-28T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-07-05T21:00:00.000Z",
+              "end": "2026-07-12T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-07-12T21:00:00.000Z",
+              "end": "2026-07-19T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-07-26T21:00:00.000Z",
+              "end": "2026-08-02T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-08-02T21:00:00.000Z",
+              "end": "2026-08-09T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-08-16T21:00:00.000Z",
+              "end": "2026-08-23T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-08-23T21:00:00.000Z",
+              "end": "2026-08-30T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-09-06T21:00:00.000Z",
+              "end": "2026-09-13T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-09-13T21:00:00.000Z",
+              "end": "2026-09-20T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-09-27T21:00:00.000Z",
+              "end": "2026-10-04T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-10-04T21:00:00.000Z",
+              "end": "2026-10-11T21:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-10-18T21:00:00.000Z",
+              "end": "2026-10-25T22:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-10-25T22:00:00.000Z",
+              "end": "2026-11-01T22:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 560
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 480
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 880
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 800
+            },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 880 }
+          ],
+          "baseline": {
+            "center": 520,
+            "mad": 40,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 177.912
+          },
+          "delta": 360,
+          "relative": 69.2,
+          "review": {
+            "id": "example2",
+            "revision": 0,
+            "status": "persistent",
+            "action": null,
+            "reviewed": false,
+            "evaluation": null
+          }
+        },
+        {
+          "key": "gaps",
+          "status": "persistent",
+          "value": 160,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 80 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 80 },
+            { "start": "2026-06-28T21:00:00.000Z", "end": "2026-07-05T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-19T21:00:00.000Z", "end": "2026-07-26T21:00:00.000Z", "value": 80 },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-09T21:00:00.000Z", "end": "2026-08-16T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 80 },
+            { "start": "2026-08-30T21:00:00.000Z", "end": "2026-09-06T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-20T21:00:00.000Z", "end": "2026-09-27T21:00:00.000Z", "value": 80 },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-11T21:00:00.000Z", "end": "2026-10-18T21:00:00.000Z", "value": 80 },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 80 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 80 },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 160
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 160
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 160
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 160
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 160
+            },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 160 }
+          ],
+          "baseline": {
+            "center": 80,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 16
+          },
+          "delta": 80,
+          "relative": 100,
+          "review": {
+            "id": "example4",
+            "revision": 0,
+            "status": "persistent",
+            "action": null,
+            "reviewed": false,
+            "evaluation": null
+          }
+        },
+        {
+          "key": "teamsShare",
+          "status": "persistent",
+          "value": 30.8,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            {
+              "start": "2026-06-14T21:00:00.000Z",
+              "end": "2026-06-21T21:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-06-21T21:00:00.000Z",
+              "end": "2026-06-28T21:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-07-05T21:00:00.000Z",
+              "end": "2026-07-12T21:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-07-12T21:00:00.000Z",
+              "end": "2026-07-19T21:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-07-26T21:00:00.000Z",
+              "end": "2026-08-02T21:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-08-02T21:00:00.000Z",
+              "end": "2026-08-09T21:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-08-16T21:00:00.000Z",
+              "end": "2026-08-23T21:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-08-23T21:00:00.000Z",
+              "end": "2026-08-30T21:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-09-06T21:00:00.000Z",
+              "end": "2026-09-13T21:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-09-13T21:00:00.000Z",
+              "end": "2026-09-20T21:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-09-27T21:00:00.000Z",
+              "end": "2026-10-04T21:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-10-04T21:00:00.000Z",
+              "end": "2026-10-11T21:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-10-18T21:00:00.000Z",
+              "end": "2026-10-25T22:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-10-25T22:00:00.000Z",
+              "end": "2026-11-01T22:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 8.3
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 7.7
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 7.1
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 6.7
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 33.3
+            },
+            {
+              "start": "2026-12-06T22:00:00.000Z",
+              "end": "2026-12-13T22:00:00.000Z",
+              "value": 30.8
+            }
+          ],
+          "baseline": {
+            "center": 7.4,
+            "mad": 0.5000000000000004,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 3
+          },
+          "delta": 23.4,
+          "relative": 316.2,
+          "review": {
+            "id": "example3",
+            "revision": 0,
+            "status": "persistent",
+            "action": null,
+            "reviewed": false,
+            "evaluation": null
+          }
+        },
+        {
+          "key": "short",
+          "status": "stable",
+          "value": 0,
+          "quality": {
+            "reason": "zero",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 0 },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 100
+            },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 0 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-01T22:00:00.000Z", "end": "2026-11-08T22:00:00.000Z", "value": 50 },
+            { "start": "2026-11-08T22:00:00.000Z", "end": "2026-11-15T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-15T22:00:00.000Z", "end": "2026-11-22T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-22T22:00:00.000Z", "end": "2026-11-29T22:00:00.000Z", "value": 50 },
+            { "start": "2026-11-29T22:00:00.000Z", "end": "2026-12-06T22:00:00.000Z", "value": 0 },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 0 }
+          ],
+          "baseline": {
+            "center": 0,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 5
+          },
+          "delta": 0,
+          "relative": null,
+          "review": null
+        },
+        {
+          "key": "free",
+          "status": "stable",
+          "value": 26960,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            {
+              "start": "2026-06-14T21:00:00.000Z",
+              "end": "2026-06-21T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-06-21T21:00:00.000Z",
+              "end": "2026-06-28T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-07-05T21:00:00.000Z",
+              "end": "2026-07-12T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-07-12T21:00:00.000Z",
+              "end": "2026-07-19T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-07-26T21:00:00.000Z",
+              "end": "2026-08-02T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-08-02T21:00:00.000Z",
+              "end": "2026-08-09T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-08-16T21:00:00.000Z",
+              "end": "2026-08-23T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-08-23T21:00:00.000Z",
+              "end": "2026-08-30T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-09-06T21:00:00.000Z",
+              "end": "2026-09-13T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-09-13T21:00:00.000Z",
+              "end": "2026-09-20T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-09-27T21:00:00.000Z",
+              "end": "2026-10-04T21:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-10-04T21:00:00.000Z",
+              "end": "2026-10-11T21:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 29120
+            },
+            {
+              "start": "2026-10-18T21:00:00.000Z",
+              "end": "2026-10-25T22:00:00.000Z",
+              "value": 29600
+            },
+            {
+              "start": "2026-10-25T22:00:00.000Z",
+              "end": "2026-11-01T22:00:00.000Z",
+              "value": 29360
+            },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 24320
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 24800
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 24560
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 24320
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 27200
+            },
+            {
+              "start": "2026-12-06T22:00:00.000Z",
+              "end": "2026-12-13T22:00:00.000Z",
+              "value": 26960
+            }
+          ],
+          "baseline": {
+            "center": 29240,
+            "mad": 240,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 5848
+          },
+          "delta": -2280,
+          "relative": -7.8,
+          "review": null
+        },
+        {
+          "key": "received",
+          "status": "stable",
+          "value": 0,
+          "quality": {
+            "reason": "zero",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-28T21:00:00.000Z", "end": "2026-07-05T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-19T21:00:00.000Z", "end": "2026-07-26T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-09T21:00:00.000Z", "end": "2026-08-16T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-30T21:00:00.000Z", "end": "2026-09-06T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-20T21:00:00.000Z", "end": "2026-09-27T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-11T21:00:00.000Z", "end": "2026-10-18T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 0 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-01T22:00:00.000Z", "end": "2026-11-08T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-08T22:00:00.000Z", "end": "2026-11-15T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-15T22:00:00.000Z", "end": "2026-11-22T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-22T22:00:00.000Z", "end": "2026-11-29T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-29T22:00:00.000Z", "end": "2026-12-06T22:00:00.000Z", "value": 0 },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 0 }
+          ],
+          "baseline": {
+            "center": 0,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 20
+          },
+          "delta": 0,
+          "relative": null,
+          "review": null
+        },
+        {
+          "key": "teams",
+          "status": "stable",
+          "value": 1040,
+          "quality": {
+            "reason": "available",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            {
+              "start": "2026-06-14T21:00:00.000Z",
+              "end": "2026-06-21T21:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-06-21T21:00:00.000Z",
+              "end": "2026-06-28T21:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-06-28T21:00:00.000Z",
+              "end": "2026-07-05T21:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-07-05T21:00:00.000Z",
+              "end": "2026-07-12T21:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-07-12T21:00:00.000Z",
+              "end": "2026-07-19T21:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-07-19T21:00:00.000Z",
+              "end": "2026-07-26T21:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-07-26T21:00:00.000Z",
+              "end": "2026-08-02T21:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-08-02T21:00:00.000Z",
+              "end": "2026-08-09T21:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-08-09T21:00:00.000Z",
+              "end": "2026-08-16T21:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-08-16T21:00:00.000Z",
+              "end": "2026-08-23T21:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-08-23T21:00:00.000Z",
+              "end": "2026-08-30T21:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-08-30T21:00:00.000Z",
+              "end": "2026-09-06T21:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-09-06T21:00:00.000Z",
+              "end": "2026-09-13T21:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-09-13T21:00:00.000Z",
+              "end": "2026-09-20T21:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-09-20T21:00:00.000Z",
+              "end": "2026-09-27T21:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-09-27T21:00:00.000Z",
+              "end": "2026-10-04T21:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-10-04T21:00:00.000Z",
+              "end": "2026-10-11T21:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-10-11T21:00:00.000Z",
+              "end": "2026-10-18T21:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-10-18T21:00:00.000Z",
+              "end": "2026-10-25T22:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-10-25T22:00:00.000Z",
+              "end": "2026-11-01T22:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-11-01T22:00:00.000Z",
+              "end": "2026-11-08T22:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-11-08T22:00:00.000Z",
+              "end": "2026-11-15T22:00:00.000Z",
+              "value": 1040
+            },
+            {
+              "start": "2026-11-15T22:00:00.000Z",
+              "end": "2026-11-22T22:00:00.000Z",
+              "value": 1120
+            },
+            {
+              "start": "2026-11-22T22:00:00.000Z",
+              "end": "2026-11-29T22:00:00.000Z",
+              "value": 1200
+            },
+            {
+              "start": "2026-11-29T22:00:00.000Z",
+              "end": "2026-12-06T22:00:00.000Z",
+              "value": 960
+            },
+            {
+              "start": "2026-12-06T22:00:00.000Z",
+              "end": "2026-12-13T22:00:00.000Z",
+              "value": 1040
+            }
+          ],
+          "baseline": {
+            "center": 1080,
+            "mad": 80,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 355.824
+          },
+          "delta": -40,
+          "relative": -3.7,
+          "review": null
+        },
+        {
+          "key": "mailOutside",
+          "status": "stable",
+          "value": 0,
+          "quality": {
+            "reason": "zero",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-28T21:00:00.000Z", "end": "2026-07-05T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-19T21:00:00.000Z", "end": "2026-07-26T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-09T21:00:00.000Z", "end": "2026-08-16T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-30T21:00:00.000Z", "end": "2026-09-06T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-20T21:00:00.000Z", "end": "2026-09-27T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-11T21:00:00.000Z", "end": "2026-10-18T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 0 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-01T22:00:00.000Z", "end": "2026-11-08T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-08T22:00:00.000Z", "end": "2026-11-15T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-15T22:00:00.000Z", "end": "2026-11-22T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-22T22:00:00.000Z", "end": "2026-11-29T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-29T22:00:00.000Z", "end": "2026-12-06T22:00:00.000Z", "value": 0 },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 0 }
+          ],
+          "baseline": {
+            "center": 0,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 5
+          },
+          "delta": 0,
+          "relative": null,
+          "review": null
+        },
+        {
+          "key": "mailShare",
+          "status": "stable",
+          "value": 0,
+          "quality": {
+            "reason": "zero",
+            "permission": true,
+            "complete": true,
+            "refresh": "2026-12-13T22:00:00.000Z",
+            "schedule": true,
+            "eligible": 16,
+            "observed": 16,
+            "coverage": 100
+          },
+          "period": "2026-12-13T22:00:00.000Z",
+          "condition": false,
+          "comparable": 25,
+          "version": "5.0.0",
+          "interrupted": false,
+          "series": [
+            { "start": "2026-06-14T21:00:00.000Z", "end": "2026-06-21T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-21T21:00:00.000Z", "end": "2026-06-28T21:00:00.000Z", "value": 0 },
+            { "start": "2026-06-28T21:00:00.000Z", "end": "2026-07-05T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-05T21:00:00.000Z", "end": "2026-07-12T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-12T21:00:00.000Z", "end": "2026-07-19T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-19T21:00:00.000Z", "end": "2026-07-26T21:00:00.000Z", "value": 0 },
+            { "start": "2026-07-26T21:00:00.000Z", "end": "2026-08-02T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-02T21:00:00.000Z", "end": "2026-08-09T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-09T21:00:00.000Z", "end": "2026-08-16T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-16T21:00:00.000Z", "end": "2026-08-23T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-23T21:00:00.000Z", "end": "2026-08-30T21:00:00.000Z", "value": 0 },
+            { "start": "2026-08-30T21:00:00.000Z", "end": "2026-09-06T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-06T21:00:00.000Z", "end": "2026-09-13T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-13T21:00:00.000Z", "end": "2026-09-20T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-20T21:00:00.000Z", "end": "2026-09-27T21:00:00.000Z", "value": 0 },
+            { "start": "2026-09-27T21:00:00.000Z", "end": "2026-10-04T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-04T21:00:00.000Z", "end": "2026-10-11T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-11T21:00:00.000Z", "end": "2026-10-18T21:00:00.000Z", "value": 0 },
+            { "start": "2026-10-18T21:00:00.000Z", "end": "2026-10-25T22:00:00.000Z", "value": 0 },
+            { "start": "2026-10-25T22:00:00.000Z", "end": "2026-11-01T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-01T22:00:00.000Z", "end": "2026-11-08T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-08T22:00:00.000Z", "end": "2026-11-15T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-15T22:00:00.000Z", "end": "2026-11-22T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-22T22:00:00.000Z", "end": "2026-11-29T22:00:00.000Z", "value": 0 },
+            { "start": "2026-11-29T22:00:00.000Z", "end": "2026-12-06T22:00:00.000Z", "value": 0 },
+            { "start": "2026-12-06T22:00:00.000Z", "end": "2026-12-13T22:00:00.000Z", "value": 0 }
+          ],
+          "baseline": {
+            "center": 0,
+            "mad": 0,
+            "start": "2026-08-30T21:00:00.000Z",
+            "end": "2026-11-22T22:00:00.000Z",
+            "n": 12,
+            "limit": 3
+          },
+          "delta": 0,
+          "relative": null,
+          "review": null
+        }
+      ],
+      "start": "2026-12-07",
+      "end": "2026-12-13",
+      "gap": 5,
+      "block": 60,
+      "threshold": 80
+    }
+  ],
+  "role": "hr",
+  "locale": "en",
+  "statistics": {
+    "response": { "count": 1, "total": 5, "percent": 20 },
+    "missing": { "count": 4, "total": 5, "percent": 80 },
+    "novelty": { "count": 1, "total": 1, "percent": 100 },
+    "known": { "count": 0, "total": 1, "percent": 0 },
+    "discovery": { "count": 1, "total": 5, "percent": 20 },
+    "confirmation": { "count": 1, "total": 1, "percent": 100 },
+    "misleading": { "count": 0, "total": 1, "percent": 0 },
+    "action": { "count": 1, "total": 1, "percent": 100 },
+    "evaluation": { "count": 0, "total": 0, "percent": null },
+    "usefulness": { "count": 1, "total": 1, "percent": 100 },
+    "minutes": { "median": 3, "total": 1 },
+    "controls": { "count": 0, "total": 0, "percent": null },
+    "leadTime": null
+  }
+}

@@ -33,6 +33,8 @@ const Overview = lazy(() => import('./pages/app/Overview'));
 const ExecutiveSummary = lazy(() => import('./pages/app/ExecutiveSummary'));
 const MonthlyArchive = lazy(() => import('./pages/app/MonthlyArchive'));
 const LatestBrief = lazy(() => import('./pages/app/LatestBrief'));
+const WorkDesign = lazy(() => import('./pages/app/WorkDesign'));
+const Methodology = lazy(() => import('./pages/app/Methodology'));
 const WeeklyBriefEntry = lazy(() => import('./pages/app/WorkPatternBrief28'));
 const ManagerReportingAdmin = lazy(() => import('./pages/app/ManagerReportingAdmin'));
 const ManagerInvitation = lazy(() => import('./pages/app/ManagerInvitation'));
@@ -108,6 +110,8 @@ const withHrAccess = (page: ReactNode) => (
 function PublicChat() {
   const { pathname } = useLocation();
   const privatePaths = [
+    '/work-design-example',
+    '/methodology',
     '/app',
     '/dashboard',
     '/superadmin',
@@ -224,6 +228,13 @@ const App = () => (
                       <ManagerReportingAdmin />
                     </ProtectedRoute>
                   }
+                />
+                <Route path="/methodology" element={<Methodology />} />
+                <Route path="/work-design-example" element={<WorkDesign demo />} />
+                <Route path="/app/work-design" element={withAuthentication(<WorkDesign />)} />
+                <Route
+                  path="/app/work-design/validation"
+                  element={withAuthentication(<WorkDesign staff />)}
                 />
                 <Route path="/app/manager" element={withAuthentication(<ManagerTeamDashboard />)} />
                 <Route path="/app/manager/invite" element={<ManagerInvitation />} />

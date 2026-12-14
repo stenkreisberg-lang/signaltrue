@@ -1,3 +1,4 @@
+import { occupied } from './v5/metrics.js';
 import { createHash } from 'node:crypto';
 import {localEvidence,LOCAL_WINDOW,UTC_WINDOW} from './calendarEvidence.js';
 import {localRollingWindow} from '../utils/reportingPeriods.js';
@@ -105,7 +106,7 @@ export function snapshotCommunication(rows,date,schedule) {
     meetingMetrics:computeMeetingMetrics(rows,date,schedule),
     messagingMetrics:computeMessagingMetrics(rows,date,schedule)
   };
-  const {meetings,messages,start}=localEvidence(rows,date,schedule);
+  const {meetings,messages,start,end}=localEvidence(rows,date,schedule);
   const observed=events=>new Set(events.map(e=>String(e.actorUserId||'')).filter(Boolean)).size;
   const signature=events=>createHash('sha256').update(JSON.stringify([...new Set(events.map(e=>
     [e.actorUserId,e.teamId,e.source,e.metadata?.eventSource].join(':')))].sort())).digest('hex');
@@ -115,7 +116,7 @@ export function snapshotCommunication(rows,date,schedule) {
   };
   return {
     coverage,
-    meetingMetrics:computeMeetingMetrics(meetings,start,schedule),
+    meetingMetrics:{...computeMeetingMetrics(meetings,start,schedule),...occupied(meetings,{start,end},schedule)},
     messagingMetrics:computeMessagingMetrics(messages,start,schedule)
   };
 }

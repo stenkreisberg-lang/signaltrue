@@ -1,3 +1,4 @@
+import { privateCell } from './v5/policy.js';
 import { MailCursor, MailItem } from '../models/outlookMail.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
@@ -107,7 +108,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     // component next to its denominator, even as a percentage.
     function point(value, basis, subset) {
       const people = unique(basis);
-      const privatePart = (part) => part.length > 0 && unique(part).length < minimum;
+      const privatePart = (part) => privateCell(part,minimum);
       const hidden =
         owners.size < minimum ||
         privatePart(basis) ||
@@ -120,7 +121,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     }
     function part(value, base, subset) {
       const set = new Set(subset);
-      if (subset.length && unique(subset).length < minimum) return point(null, base);
+      if (privateCell(subset,minimum)) return point(null, base);
       return point(value, base, set);
     }
     return {
@@ -206,7 +207,7 @@ export async function readMailSeries(
     })
       .select('_id teamId externalIds.microsoftUserId hrStructure.teamVerifiedAt')
       .lean();
-    const minimum = Math.max(2, schedule.minTeamSize || 2);
+    const minimum = Math.max(10, schedule.minTeamSize || 2);
     if (users.length < minimum) return [];
     const cursors = await MailCursor.find({
       orgId,
