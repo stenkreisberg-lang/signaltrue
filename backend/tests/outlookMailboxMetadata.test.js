@@ -175,7 +175,14 @@ test('counts measured zeros, after hours, weekends and external shares with priv
     schedule: { timezone: 'Europe/Tallinn', workdayStart: '09:00', workdayEnd: '17:00' },
   };
   const evidence = mailEvidence(input);
-  expect(evidence.map((m) => m.current)).toEqual([6, 0, 66.7, 2, 33.3, null]);
+  expect(evidence.map((m) => m.current)).toEqual([6, 0, 66.7, 2, 33.3, null, 4]);
+  expect(evidence.at(-1)).toMatchObject({ key: 'email_after_hours_count', unit: 'count' });
+  const inbox = events.map((e) => ({ ...e, _id: 'in-' + e._id, eventType: 'email_received' }));
+  const mixed = mailEvidence({ ...input, events: [...events, ...inbox] });
+  expect(mixed.map((m) => m.current)).toEqual([6, 6, 66.7, 2, 33.3, null, 4]);
+  const hidden = mailEvidence({ ...input, events: events.filter((_, i) => i !== 1 && i !== 2) });
+  expect(hidden.find((m) => m.key === 'email_after_hours_count').current).toBeNull();
+  expect(hidden.find((m) => m.key === 'email_after_hours').current).toBeNull();
   expect(
     mailEvidence({ ...input, cursors: cursors.slice(1) }).every((m) => m.current == null)
   ).toBe(true);
@@ -183,6 +190,21 @@ test('counts measured zeros, after hours, weekends and external shares with priv
   const prior = { start: new Date(+since - 604800000), end: since };
   expect(mailEvidence({ ...input, weeks: [prior, ...weeks] })[0].previous).toBeNull();
   expect(JSON.stringify(evidence)).not.toMatch(/actorUserId|signature|teamId/);
+});
+test('a silent mailbox counts as observed only with complete coverage of the eligible cohort', () => {
+  const cursors = Array.from({ length: 11 }, (_, i) => ({
+    actorUserId: String(i),
+    eligible: true,
+    from: since,
+    until,
+  }));
+  const input = { cursors, events: [], weeks, population: 11, minimum: 10 };
+  const empty = mailEvidence(input);
+  expect(empty.find((m) => m.key === 'email_sent').current).toBe(0);
+  expect(empty.find((m) => m.key === 'email_after_hours_count').current).toBe(0);
+  expect(empty.find((m) => m.key === 'email_after_hours').current).toBeNull();
+  const incomplete = mailEvidence({ ...input, cursors: cursors.slice(1) });
+  expect(incomplete.every((m) => m.current === null)).toBe(true);
 });
 test('overlapping meetings use the end of the entire busy interval', () => {
   const events = [

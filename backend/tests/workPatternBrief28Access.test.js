@@ -199,8 +199,18 @@ test('one archived report is used by delivery and UI, while a different tenant c
     .set(bearer(alice))
     .expect(400);
   const details = await request(app).get(activityPath).set(bearer(alice)).expect(200);
+  const fromEmail = await request(app)
+    .get(activityPath.split('&')[0])
+    .set(bearer(alice))
+    .expect(200);
+  expect(fromEmail.body).toMatchObject({
+    activity: true,
+    archiveRestricted: true,
+    report: { id: issue.id },
+  });
   expect(details.body).toMatchObject({
     activity: true,
+    archiveRestricted: true,
     report: { id: issue.id, periodEnd: end.toISOString() },
   });
   expect(details.body.report.groups[0].metrics.map((m) => m.key)).toContain('back_to_back');

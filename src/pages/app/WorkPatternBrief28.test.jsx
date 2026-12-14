@@ -123,13 +123,29 @@ test('support QA shows an isolated email and verification status without sending
   });
   mount('/app/latest-brief?previewOrg=' + saved);
   expect(await screen.findByTitle('Weekly email')).toHaveAttribute('sandbox', '');
+  const toggle = screen.getByRole('button', { name: /Mobile preview/ });
+  fireEvent.click(toggle);
+  expect(screen.getByTitle('Weekly email')).toHaveStyle({ maxWidth: '360px' });
+  fireEvent.click(toggle);
+  expect(screen.getByTitle('Weekly email')).toHaveStyle({ maxWidth: '100%' });
+  expect(api.get).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/Mail.ReadBasic.All missing/)).toBeVisible();
   expect(api.post).not.toHaveBeenCalled();
+});
+test('a protected issue opens a clearly labelled recalculation without linking back to itself', async () => {
+  api.get.mockResolvedValueOnce({
+    data: { ...data, activityAvailable: true, activity: true, archiveRestricted: true },
+  });
+  mount('/app/latest-brief?report=' + saved);
+  expect(await screen.findByText(/Only recalculated totals/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Open saved report' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Email preview' })).toBeNull();
 });
 test('Outlook counts never acquire an hours suffix and absent data stays unavailable', async () => {
   const metrics = [
     ...group.metrics,
     { key: 'email_sent', current: 137, points, unit: 'count' },
+    { key: 'email_after_hours_count', current: 26, points, unit: 'count' },
     { key: 'email_received', current: null, points, status: 'unavailable', unit: 'count' },
   ];
   api.get.mockResolvedValueOnce({
@@ -137,6 +153,8 @@ test('Outlook counts never acquire an hours suffix and absent data stays unavail
   });
   mount('/app/latest-brief?report=' + saved);
   expect(await screen.findByText('137')).toBeVisible();
+  expect(screen.getByText('26')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Outlook · emails sent after hours' })).toBeVisible();
   expect(screen.queryByText('137 h')).toBeNull();
   expect(screen.getAllByText('Insufficient data').length).toBeGreaterThan(0);
 });

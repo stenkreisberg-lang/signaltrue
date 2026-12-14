@@ -584,6 +584,7 @@ export default function PilotWorkload({ teamId, executive = false, locale, onOpe
                     {
                       email_sent: t('Sent', 'Saadetud'),
                       email_received: t('Received', 'Saabunud'),
+                      email_after_hours_count: t('Sent after hours', 'Töövälisel ajal saadetud'),
                       email_after_hours: t(
                         'After-hours share of sent mail',
                         'Töövälisel ajal saadetud kirjade osakaal'
