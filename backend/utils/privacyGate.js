@@ -18,14 +18,14 @@ import Organization from '../models/organizationModel.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-export const MIN_TEAM_DEFINITION_SIZE = 2;
+export const MIN_TEAM_DEFINITION_SIZE = 10;
 export const MIN_OPERATIONAL_TEAM_SIZE = MIN_TEAM_DEFINITION_SIZE;
-export const MIN_HEALTH_SAFETY_TEAM_SIZE = 2;
+export const MIN_HEALTH_SAFETY_TEAM_SIZE = 10;
 export const MIN_TEAM_SIZE = MIN_TEAM_DEFINITION_SIZE;
 export const MIN_METRIC_CONTRIBUTORS = MIN_TEAM_DEFINITION_SIZE;
 export const CONCENTRATION_THRESHOLD = 0.4; // Fraction above which to flag concentration
 
-// All team reporting uses the same minimum of two actual mapped contributors.
+// Legacy publication requires at least ten contributors.
 // This is a disclosure rule, not a claim that a two-person group is anonymous.
 export const MIN_ENGAGEMENT_TEAM_SIZE = MIN_HEALTH_SAFETY_TEAM_SIZE;
 
@@ -56,7 +56,7 @@ export async function resolveMinimumTeamSize(orgId) {
  * @returns {boolean}
  */
 export function checkTeamSize(activePeopleCount, min = MIN_TEAM_SIZE) {
-  return typeof activePeopleCount === 'number' && activePeopleCount >= min;
+  return typeof activePeopleCount === 'number' && activePeopleCount >= Math.max(min, MIN_TEAM_SIZE);
 }
 
 // ── Per-Metric Contributor Gate ────────────────────────────────────────────────
@@ -75,7 +75,7 @@ export function checkTeamSize(activePeopleCount, min = MIN_TEAM_SIZE) {
  * @returns {boolean}                 — true means: suppress this metric
  */
 export function suppressMetricIfTooFew(activePeopleCount, min = MIN_METRIC_CONTRIBUTORS) {
-  return typeof activePeopleCount !== 'number' || activePeopleCount < min;
+  return !Number.isFinite(activePeopleCount) || activePeopleCount < Math.max(min, MIN_METRIC_CONTRIBUTORS);
 }
 
 // ── Concentration Detection ────────────────────────────────────────────────────

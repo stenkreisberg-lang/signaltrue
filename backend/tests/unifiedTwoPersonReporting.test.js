@@ -33,12 +33,12 @@ const actorWeeks = {
 };
 
 describe('unified team reporting minimum', () => {
-  test('uses two active mapped contributors everywhere with no alternate approval gate', () => {
-    expect(MIN_TEAM_SIZE).toBe(2);
-    expect(MIN_METRIC_CONTRIBUTORS).toBe(2);
-    expect(MIN_ENGAGEMENT_TEAM_SIZE).toBe(2);
-    expect(checkTeamSize(2)).toBe(true);
-    expect(suppressMetricIfTooFew(2)).toBe(false);
+  test('requires ten contributors for publication', () => {
+    expect(MIN_TEAM_SIZE).toBe(10);
+    expect(MIN_METRIC_CONTRIBUTORS).toBe(10);
+    expect(MIN_ENGAGEMENT_TEAM_SIZE).toBe(10);
+    expect(checkTeamSize(2)).toBe(false);
+    expect(suppressMetricIfTooFew(2)).toBe(true);
     expect(checkTeamSize(1)).toBe(false);
     expect(suppressMetricIfTooFew(1)).toBe(true);
   });

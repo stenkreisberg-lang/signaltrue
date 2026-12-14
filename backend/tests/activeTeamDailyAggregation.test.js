@@ -14,7 +14,7 @@ describe('daily work-pattern aggregation source evidence', () => {
   test('does not treat former or unidentified source actors as team contributors', async () => {
     const orgId = new mongoose.Types.ObjectId();
     const teamId = new mongoose.Types.ObjectId();
-    const active = Array.from({ length: 8 }, () => new mongoose.Types.ObjectId());
+    const active = Array.from({ length: 12 }, () => new mongoose.Types.ObjectId());
     const former = new mongoose.Types.ObjectId();
     const meeting = (actorUserId) => ({
       actorUserId, source: 'microsoft-outlook', eventType: 'meeting',
@@ -45,8 +45,8 @@ describe('daily work-pattern aggregation source evidence', () => {
       orgId, teamId, accountStatus: { $ne: 'inactive' },
     }));
     expect(save).toHaveBeenCalledTimes(1);
-    expect(result.activePeopleCount).toBe(8);
-    expect(result.measurementEvidence.calendarEventCount).toBe(8);
+    expect(result.activePeopleCount).toBe(12);
+    expect(result.measurementEvidence.calendarEventCount).toBe(12);
     expect(result.measurementEvidence.excludedUnmappedOrInactiveEvents).toBe(2);
     expect(result.integrationCoverage.hasCalendar).toBe(true);
     expect(result.integrationCoverage.hasMessaging).toBe(false);

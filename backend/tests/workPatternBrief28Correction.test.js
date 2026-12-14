@@ -65,9 +65,9 @@ async function seedFlaggedSnapshot(reference = currentTime) {
     payload: original,
   });
   const a = new mongoose.Types.ObjectId();
-  const b = new mongoose.Types.ObjectId();
+  const all = [a,...Array.from({ length: 9 },()=>new mongoose.Types.ObjectId())];
   await User.collection.insertMany(
-    [a, b].map((_id) => ({
+    all.map((_id) => ({
       _id,
       orgId: org._id,
       accountStatus: 'active',
@@ -76,7 +76,7 @@ async function seedFlaggedSnapshot(reference = currentTime) {
   );
   await WorkEvent.create(
     weeks.flatMap((week, n) =>
-      [a, b].flatMap((actorUserId, index) =>
+      all.flatMap((actorUserId, index) =>
         [60, 1620].map((durationMinutes) => ({
           orgId: org._id,
           actorUserId,
@@ -137,8 +137,8 @@ test('replays the exact current unsent report once, leaving the original and eve
   expect(persisted.projection.revision).toBe(2);
 
   const rawEventsBefore = await WorkEvent.find({ orgId: org._id }).lean();
-  expect(rawEventsBefore).toHaveLength(16);
-  expect(rawEventsBefore.filter((r) => r.metadata.durationMinutes === 1620)).toHaveLength(8);
+  expect(rawEventsBefore).toHaveLength(80);
+  expect(rawEventsBefore.filter((r) => r.metadata.durationMinutes === 1620)).toHaveLength(40);
   expect(await SavedBrief.countDocuments({ orgId: org._id })).toBe(1);
 
   const withoutDiagnostics = await saveRollingBrief(org, last.periodEnd);

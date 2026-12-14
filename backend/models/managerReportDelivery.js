@@ -21,6 +21,7 @@ const digestTeamSchema = new mongoose.Schema({
 }, { _id: false });
 
 const digestSnapshotSchema = new mongoose.Schema({
+  protectedMinimum:Number,
   locale: { type: String, enum: ['en', 'et'], required: true },
   teams: { type: [digestTeamSchema], default: [] },
   missingScopes: { type: [digestScopeSchema], default: [] },

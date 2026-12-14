@@ -85,7 +85,7 @@ describe('manager coaching readiness and insight integrity', () => {
   });
 
   test('selects one deterministic insight from real historical telemetry', async () => {
-    const fixture = await seedManager({ activeReports: 8, suppressed: false, historyWeeks: 4 });
+    const fixture = await seedManager({ activeReports: 12, suppressed: false, historyWeeks: 4 });
     const first = await generateManagerCoaching(fixture);
     const second = await generateManagerCoaching(fixture);
     expect(first.status).toBe('ready');
@@ -99,7 +99,7 @@ describe('manager coaching readiness and insight integrity', () => {
   });
 
   test('never represents a missing manager metric as zero', async () => {
-    const fixture = await seedManager({ activeReports: 8, suppressed: false, historyWeeks: 4 });
+    const fixture = await seedManager({ activeReports: 12, suppressed: false, historyWeeks: 4 });
     await ManagerWeekly.updateOne(
       { orgId: fixture.orgId, managerHash: 'manager-hash', weekStart: '2026-08-17' },
       { $unset: { afterHoursActivityRatio: 1 } }
@@ -160,7 +160,7 @@ describe('private API and experiment loop', () => {
   });
 
   test('freezes server-derived target metrics when an experiment starts', async () => {
-    const fixture = await seedManager({ activeReports: 8, suppressed: false, historyWeeks: 4 });
+    const fixture = await seedManager({ activeReports: 12, suppressed: false, historyWeeks: 4 });
     const coaching = await generateManagerCoaching(fixture);
     const app = coachingApp();
     const token = sign({ ...fixture, role: 'hr_admin' });
@@ -186,7 +186,7 @@ describe('private API and experiment loop', () => {
   });
 
   test('stores only the manager’s latest usefulness choice', async () => {
-    const fixture = await seedManager({ activeReports: 8, suppressed: false, historyWeeks: 4 });
+    const fixture = await seedManager({ activeReports: 12, suppressed: false, historyWeeks: 4 });
     const coaching = await generateManagerCoaching(fixture);
     const app = coachingApp();
     const token = sign({ ...fixture, role: 'hr_admin' });

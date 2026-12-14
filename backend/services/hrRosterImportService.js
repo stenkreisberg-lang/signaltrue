@@ -437,7 +437,7 @@ export async function importHrRosterRows(orgId, rows, options = {}) {
     }
   }
 
-  await refreshTeamSizes(orgId, Math.max(2, Number(org.settings?.minTeamSize) || 2));
+  await refreshTeamSizes(orgId, Math.max(10, Number(org.settings?.minTeamSize) || 2));
   const eventRemap = await remapWorkEventTeams(orgId);
 
   // HR upload can prepare manager grants, but cannot activate them or send

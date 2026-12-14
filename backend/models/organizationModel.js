@@ -197,7 +197,7 @@ const organizationSchema = new mongoose.Schema(
     settings: {
       onboardingComplete: { type: Boolean, default: false },
       // Minimum formal team size (2+); sensitive metric disclosure remains gated separately.
-      minTeamSize: { type: Number, default: 2, min: 2 },
+      minTeamSize: { type: Number, default: 10, min: 2 },
       timezone: { type: String, default: 'UTC' },
       reportLanguage: { type: String, enum: ['en', 'et'] },
       timezoneConfirmedAt: { type: Date },

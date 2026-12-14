@@ -1,7 +1,7 @@
 /**
  * Minimum group size enforcement (spec §22.1).
  *
- * Default MIN_GROUP_SIZE = 2. Two-person aggregates can reveal individuals. This is a
+ * Default MIN_GROUP_SIZE = 10. Two-person aggregates can reveal individuals. This is a
  * product privacy and trust control, not a claim about legal sufficiency.
  *
  * The gate has to hold at every boundary — metrics, drilldowns, exports and the
@@ -43,7 +43,7 @@ export async function checkGroup({ tenantId, teamId, groupSize = null }) {
   let size = groupSize;
 
   if (size === null || size === undefined) {
-    const team = await Team.findById(teamId).select('metadata.actualSize').lean();
+    const team = await Team.findOne({_id:teamId,orgId:tenantId}).select('metadata.actualSize').lean();
     size = team?.metadata?.actualSize ?? 0;
   }
 

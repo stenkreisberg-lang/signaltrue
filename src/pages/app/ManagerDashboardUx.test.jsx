@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../../utils/api';
@@ -65,20 +65,20 @@ function fixture(executive) {
 }
 
 describe('role landing and workload scope', () => {
-  it('keeps the manager summary and their own figures stable when including them in team figures', async () => {
+  it('rejects legacy personal and overlapping summaries', async () => {
     fixture(false);
     expect(await screen.findByText('Pilootmeeskond')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Minu tiim', exact: true })).toBeVisible();
-    const personal = (await screen.findByRole('heading', { name: 'Minu näitajad' })).parentElement;
-    const finding = screen.getByText('Kalendrisse märgiti rohkem koosolekuaega');
+    expect(screen.queryByRole('heading', { name: 'Minu näitajad' })).not.toBeInTheDocument();
+    const finding = await screen.findByText('Kalendrisse märgiti rohkem koosolekuaega');
     const card = (name) => within(screen.getByRole('heading', { name }).parentElement);
-    const toggle = screen.getByRole('checkbox', { name: 'Arvesta mind tiimi töökoormuses' });
-    expect(toggle).not.toBeChecked();
+    expect(
+      screen.queryByRole('checkbox', { name: 'Arvesta mind tiimi töökoormuses' })
+    ).not.toBeInTheDocument();
     expect(card('Minu tiim ilma minuta').getByText(/4/)).toBeVisible();
-    expect(within(personal).getByText(/8/)).toBeVisible();
-    fireEvent.click(toggle);
-    expect(card('Minu tiim koos minuga').getByText(/6/)).toBeVisible();
-    expect(within(personal).getByText(/8/)).toBeVisible();
+    expect(
+      screen.queryByRole('heading', { name: 'Minu tiim koos minuga' })
+    ).not.toBeInTheDocument();
     expect(finding).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Vaata tiimide koostööd' })).not.toBeInTheDocument();
   });
@@ -110,11 +110,11 @@ describe('role landing and workload scope', () => {
     expect(api.get).toHaveBeenCalledWith('/manager-intelligence/me/digests/2026-11-23');
   });
 
-  it('shows distinct organisation and manager aggregates to an authorized executive', async () => {
+  it('does not allow subtraction from the organisation total', async () => {
     fixture(true);
     expect(await screen.findByRole('heading', { name: 'Ettevõtte ülevaade' })).toBeVisible();
     expect(await screen.findByRole('heading', { name: 'Kogu organisatsioon' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Juhtide tiim' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Juhtide tiim' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Minu näitajad' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Vaata tiimide koostööd' })).toHaveAttribute(
       'href',

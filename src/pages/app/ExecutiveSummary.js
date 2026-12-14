@@ -6,7 +6,7 @@ import { getAuthenticatedContext } from '../../utils/authContext';
 
 const labels = {
   meeting_hours: [
-    'Meeting hours per calendar participant',
+    'Scheduled meeting time per calendar contributor',
     'Koosolekutunde kalendrikasutaja kohta',
   ],
   focus_time: [

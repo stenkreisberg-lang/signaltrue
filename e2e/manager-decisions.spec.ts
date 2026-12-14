@@ -115,11 +115,11 @@ for (const executive of [false, true]) {
     await expect(calendarChart).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: executive ? 'Company overview' : 'My team' })).toBeVisible();
     if (!executive) await expect(page.getByText('Example Alpha', { exact: true })).toBeVisible();
-    await expect(calendarChart.locator('line[data-connection]:not([stroke-dasharray])')).toHaveCount(4);
-    await expect(calendarChart.locator('line[data-connection][stroke-dasharray]')).toHaveCount(2);
-    await expect(calendarChart.locator('[data-point]')).toHaveCount(8);
-    await expect(messageChart.locator('line[data-connection]')).toHaveCount(2);
-    await expect(messageChart.locator('[data-point]')).toHaveCount(6);
+    await expect(calendarChart.locator('line[data-connection]:not([stroke-dasharray])')).toHaveCount(2);
+    await expect(calendarChart.locator('line[data-connection][stroke-dasharray]')).toHaveCount(1);
+    await expect(calendarChart.locator('[data-point]')).toHaveCount(4);
+    await expect(messageChart.locator('line[data-connection]')).toHaveCount(1);
+    await expect(messageChart.locator('[data-point]')).toHaveCount(3);
     await expect(page.getByText('Calendar data needs checking')).toHaveCount(0);
     await page.getByText('Exact weekly figures', { exact: true }).click();
     if (executive) {
@@ -127,39 +127,18 @@ for (const executive of [false, true]) {
       const company = page.getByRole('heading', { name: 'Whole organisation' }).locator('..');
       const managers = page.getByRole('heading', { name: 'Managers as one team' }).locator('..');
       await expect(company).toBeVisible();
-      await expect(managers).toBeVisible();
-      await expect(managers.locator('dd').first()).toHaveText('12 h');
-      await expect(page.getByRole('table', { name: 'Managers as one team' }).getByRole('row')).toHaveCount(5);
+      await expect(managers).toHaveCount(0);
       await expect(calendarChart.locator('[data-series="company"]')).toHaveCount(1);
-      await expect(calendarChart.locator('[data-series="managers"]')).toHaveCount(1);
-      await expect(page.getByText('More time was set aside for meetings')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'My results', exact: true })).toHaveCount(0);
-      if (page.viewportSize()!.width > 1024) {
-        const [leftCard, rightCard] = await Promise.all([company.boundingBox(), managers.boundingBox()]);
-        expect(leftCard!.y).toBeCloseTo(rightCard!.y);
-        expect(rightCard!.x).toBeGreaterThan(leftCard!.x);
-      }
+      await expect(calendarChart.locator('[data-series="managers"]')).toHaveCount(0);
     } else {
-      const personal = page.getByRole('heading', { name: 'My results', exact: true }).locator('..');
       await expect(page.getByRole('heading', { name: 'My team excluding me' })).toBeVisible();
-      await expect(personal).toBeVisible();
-      await expect(personal.locator('dd').first()).toHaveText('8 h');
-      const toggle = page.getByRole('checkbox', { name: 'Include me in the team workload cards' });
-      await expect(toggle).not.toBeChecked();
-      await expect(toggle).toHaveAccessibleDescription(/Your own figures and the weekly summary stay the same/);
-      await toggle.check();
-      const team = page.getByRole('heading', { name: 'My team including me' }).locator('..');
-      await expect(team).toBeVisible();
-      await expect(team.locator('dd').first()).toHaveText('6 h');
-      await expect(page.getByRole('table', { name: 'My team including me' }).getByRole('row').last()).toContainText('6 h');
-      await expect(calendarChart.locator('[data-series="team"]')).toHaveCount(0);
-      await expect(calendarChart.locator('[data-series="teamIncludingMe"]')).toHaveCount(1);
-      await expect(calendarChart.locator('[data-series="personal"]')).toHaveCount(1);
-      await expect(personal.locator('dd').first()).toHaveText('8 h');
-      await expect(page.getByText('More time was set aside for meetings')).toBeVisible();
+      await expect(page.getByRole('heading',{name:'My results'})).toHaveCount(0);
+      await expect(page.getByRole('checkbox', { name: 'Include me in the team workload cards' })).toHaveCount(0);
+      await expect(calendarChart.locator('[data-series="team"]')).toHaveCount(1);
+      await expect(calendarChart.locator('[data-series="personal"]')).toHaveCount(0);
+      await expect(calendarChart.locator('[data-series="teamIncludingMe"]')).toHaveCount(0);
       await page.getByRole('button', { name: 'Record a decision', exact: true }).click();
-      await expect(page.locator('details[open]').filter({ hasText: 'These separate reports have their own measures' }))
-        .toContainText('The workload setting “Include me” does not change them.');
+      await expect(page.locator('details[open]').filter({hasText:'These separate reports have their own measures'})).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Managers as one team' })).toHaveCount(0);
     }
     const sizes = await page.evaluate(() => [document.documentElement.clientWidth, document.documentElement.scrollWidth]);

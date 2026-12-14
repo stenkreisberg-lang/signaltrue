@@ -4,6 +4,7 @@ import {inspectReportReadiness} from '../services/reportReadiness.js';
 import {completedReportingWeek} from '../utils/reportingPeriods.js';
 import express from 'express';
 import { sendWeeklyBrief, generateWeeklyBrief, generateClientWeeklyEmail } from '../services/weeklyBriefService.js';
+import { publishable } from '../services/v5/policy.js';
 import { requireHROrAdmin, requireOrganizationAccess, requireRoles, requireCurrentUserRoles, isMasterAdmin } from '../middleware/auth.js';
 import {
   getLatestWeeklyBriefSnapshot,
@@ -120,7 +121,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     // On Sunday preview the upcoming Monday cut-off. On Monday use the
     // current issue. Never run the save path or dispatch code for this view.
     const reference=preview?completedReportingWeek(new Date(Date.now()+86400000),org.settings?.timezone||'UTC').periodEnd:null;
-    const activity = req.query.view === 'activity';
+    let activity = req.query.view === 'activity';
     if (activity && (!requested || preview || req.query.format))
       return res.status(400).json({message:'A saved report is required'});
     let report = preview ? await previewRollingBrief(org,reference,true) : requested
@@ -131,12 +132,18 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
       +completedReportingWeek(new Date(),org.settings?.timezone || 'UTC').periodEnd;
     // A separate read-only view anchored to an already authorised issue.
     // Never reinterpret older reports using the current employee directory.
+    const minimum=Math.max(10,Number(org.settings?.minTeamSize)||10);
+    if (!activity && currentPeriod && !preview && !req.query.format && publishable(report,minimum).privacyRestricted) {
+      // A clearly marked fresh view, never write over the signed issue.
+      activity=true;
+    }
     if (activity) {
       if (!currentPeriod) return res.status(409).json({message:'Activity is available for the latest completed week only'});
       const snapshotId = report.id;
       report = await previewRollingBrief(org,new Date(report.periodEnd));
       report.id = snapshotId;
     }
+    report=publishable(report,minimum);
     if (supportPreview) {
       await ManagerAuditEvent.create({
         orgId: org._id,
@@ -157,6 +164,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     }
     return res.json({
       report: clientWorkPatternReport(report),
+      ...(report.privacyRestricted ? { privacyRestricted:true } : {}),
       ...(currentPeriod ? {activityAvailable:true,activity} : {}),
       history: await listRollingBriefs(org),
       ...(supportPreview ? {
@@ -199,7 +207,7 @@ router.get('/trends', requireRoles(DASHBOARD_ROLES), requireOrgContext, async (r
     const snapshot = await getLatestWeeklyBriefSnapshot(req.user.orgId);
     const trends = await getReportTrendSeries(req.user.orgId, new Date(), {
       includeTeams: true,
-      minimumGroupSize: Math.max(2, Number(snapshot?.coverage?.minimumTeamSize) || 2),
+      minimumGroupSize: Math.max(10, Number(snapshot?.coverage?.minimumTeamSize) || 2),
     });
     const availability = Object.fromEntries((snapshot?.metrics || []).map(m => [
       m.key, {

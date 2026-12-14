@@ -1,3 +1,5 @@
+import { calendar } from './v5/metrics.js';
+import { concentrated } from './v5/policy.js';
 import {workloadRoster} from './workloadRoster.js';
 export {workloadRoster};
 import {activitySummary} from './workPatternBrief28.js';
@@ -24,7 +26,7 @@ export async function pilotWorkloadConfig(orgId) {
   if (!org) return null;
   return {
     executiveUserId: asId(org.settings?.pilotWorkload?.executiveUserId),
-    minimum: Math.max(2, Number(org.settings?.minTeamSize) || 2),
+    minimum: Math.max(10, Number(org.settings?.minTeamSize) || 2),
     workdayStart: org.settings?.workdayStart || '09:00',
     workdayEnd: org.settings?.workdayEnd || '17:00',
     timezone: org.settings?.timezone || 'UTC',
@@ -33,7 +35,7 @@ export async function pilotWorkloadConfig(orgId) {
 
 // One row per person internally. Only measurements, never identifiers or counts of
 // contributors, are serialized. A missing source is not equivalent to zero activity.
-export function recordActorWorkload(events, onDiscardedLongEntry) {
+export function recordActorWorkload(events, onDiscardedLongEntry, week) {
   const people = new Map();
   for (const event of events) {
     const id = asId(event.actorUserId);
@@ -41,6 +43,7 @@ export function recordActorWorkload(events, onDiscardedLongEntry) {
     if (!people.has(id)) {
       people.set(id, {
         meetings: new Map(),
+        rows: [],
         messages: new Set(),
         meetingSources: new Set(),
         messagingSources: new Set(),
@@ -51,6 +54,7 @@ export function recordActorWorkload(events, onDiscardedLongEntry) {
     const external = asId(event.externalId);
     if (event.eventType === 'meeting' && CALENDAR.includes(event.source)) {
       if (
+        (Number.isFinite(m.attendeeCount)&&m.attendeeCount<2) ||
         m.isCancelled ||
         m.isAllDay ||
         m.isFreeCalendarEvent ||
@@ -74,12 +78,18 @@ export function recordActorWorkload(events, onDiscardedLongEntry) {
         m.meetingIdHash ||
         external.replace(/-[a-f0-9]{24}$/i, '') ||
         asId(event._id);
+      data.rows.push(event);
       data.meetings.set(key, Math.max(data.meetings.get(key) || 0, minutes));
       data.meetingSources.add(event.source);
     } else if (event.eventType === 'message' && MESSAGING.includes(event.source)) {
+      if(m.isBot||m.automated||m.isDeleted)continue;
       data.messages.add(event.source + ':' + (external || asId(event._id)));
       data.messagingSources.add(event.source);
     }
+  }
+  if(week)for(const data of people.values()){
+    const n=calendar(data.rows,week,{timezone:'UTC'}).scheduled;
+    data.meetings=n?new Map([['occupied',n]]):new Map();
   }
   return people;
 }
@@ -96,7 +106,7 @@ const summarize = (actorData, ids, minimum, guardIds = ids) =>
       const guard = guardIds.map((id) => read(actorData.get(id))).filter(Number.isFinite);
       return [
         key,
-        values.length >= minimum && guard.length >= minimum
+        values.length >= minimum && guard.length >= minimum && (minimum < 10 || !concentrated(values))
           ? round(values.reduce((a, b) => a + b, 0) / values.length)
           : null,
       ];
@@ -169,7 +179,7 @@ export function buildPilotWorkloadHistory({
       unavailable
         ? []
         : events.filter((event) => +event.timestamp >= +start && +event.timestamp < +end),
-      onDiscardedLongEntry
+      onDiscardedLongEntry, {start,end}
     );
     const values = scopedValues(actors, groups);
     const evidence = Object.fromEntries(
@@ -266,7 +276,7 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
         'actorUserId',
         'teamId',
         'metadata.eventSource',
-        'metadata.isRecurring',
+        'metadata.isRecurring','metadata.attendeeCount','metadata.isBot','metadata.automated','metadata.isDeleted',
         'timestamp',
         'source',
         'eventType',
@@ -310,5 +320,10 @@ export async function loadPilotWorkload({ orgId, config, scope, viewerId, now = 
   const memberIds=relevant.filter(p=>!scope||asId(p._id)!==own).map(p=>p._id);
   const mail=await readMailSeries(orgId,{weeks,teamId:scope?.team?._id,excludeManagers:!!scope,memberIds});
   const activity=events.length <= MAX_EVENTS ? activitySummary(weeks,events,memberIds,config,config.minimum):null;
+  for(const row of [history,...history.weeks.flatMap(w=>[w.groups,w.comparisons])]){
+    delete row.personal;
+    delete row.teamIncludingMe;
+    delete row.managers;
+  }
   return { periodStart, periodEnd, timezone: config.timezone, ...history,...(activity?{activity}:{}),...(mail.length?{mail}:{}) };
 }

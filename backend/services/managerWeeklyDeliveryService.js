@@ -1,3 +1,4 @@
+import { supplement } from './v5/report.js';
 import { Resend } from 'resend';
 import User from '../models/user.js';
 import Team from '../models/team.js';
@@ -110,7 +111,7 @@ export async function readManagerDigest({user,weekKey}){
      .select('orgId managerUserId weekKey status sentAt digestSnapshot').sort({sentAt:-1}).lean(),
    Organization.exists({_id:user.orgId,...ACTIVE_ORG_FILTER}),
  ]);
- if(!record?.digestSnapshot||!org)return null;
+ if(!record?.digestSnapshot||!org||!(record.digestSnapshot.protectedMinimum>=10))return null;
  const scopes=[...record.digestSnapshot.teams,...record.digestSnapshot.missingScopes];
  const [assignments,teams]=await Promise.all([
    ManagerAssignment.find({_id:{$in:scopes.map(s=>s.assignmentId)},orgId:user.orgId,
@@ -149,7 +150,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   if(!acceptedIds.length&&!missingIds.length)continue;
   if(options.forceDryRun){results.push({managerUserId,eligible:eligible.length,suppressed:missingIds.length,status:'dry_run'});continue}
   if(!process.env.RESEND_API_KEY){results.push({managerUserId,status:'transport_not_configured'});continue}
-  const snapshot={locale:config.locale,teams:eligible,missingScopes};
+  const snapshot={protectedMinimum:config.minimum,locale:config.locale,teams:eligible,missingScopes};
   let claim;
   try{
    claim=await ManagerReportDelivery.create({orgId,managerUserId,weekKey,templateVersion:TEMPLATE,
@@ -170,9 +171,10 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
   }
-  const html=renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,
+  const digest=renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,
     link:(process.env.FRONTEND_URL||'https://www.signaltrue.ai').replace(/\/$/,'')+'/app/manager?week='+encodeURIComponent(weekKey)+'#saved-report'});
   try{
+   const html=await supplement(digest,orgId,'manager',config.locale,config.timezone,scopes.map(s=>s.teamId),now);
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
     subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'}]});

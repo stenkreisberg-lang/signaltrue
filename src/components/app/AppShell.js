@@ -13,6 +13,7 @@ const ESTONIAN_NAVIGATION = {
   Reports: 'Aruanded',
   'Monthly reports': 'Kuuaruanded',
   'Source status': 'Andmeallikate seis',
+  'Work design': 'Töökorraldus',
   'Company overview': 'Ettevõtte ülevaade',
   'Report delivery': 'Aruannete saatmine',
   'Work-pattern evidence': 'Töömustri mõõtmised',
@@ -27,6 +28,12 @@ const ESTONIAN_NAVIGATION = {
   'Site analytics': 'Veebilehe statistika',
 };
 const links = [
+  {
+    to: '/app/work-design',
+    label: 'Work design',
+    group: 'Start',
+    roles: ['admin', 'hr_admin', 'org_admin', 'executive'],
+  },
   { to: '/app/overview', label: 'Overview', group: 'Start' },
   {
     to: '/app/employees',
@@ -108,6 +115,7 @@ const links = [
   },
 ];
 const managerLinks = [
+  { to: '/app/work-design', label: 'Work design', group: 'Start' },
   { to: '/app/manager', label: 'My team', group: 'Start' },
   { to: '/app/manager#actions', label: 'Actions & reviews', group: 'Start' },
   { to: '/app/manager#reports', label: 'Report delivery', group: 'Start' },

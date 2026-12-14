@@ -205,8 +205,8 @@ export function renderWorkPatternBrief28Email(
     '<p style="color:#516773;font-size:12px;">' +
     esc(
       t(
-        'Koosolekutunnid ja vähemalt 90-minutilised vahed tööajal on esitatud ühe kalendrikasutaja kohta.',
-        'Meeting hours and workday gaps of at least 90 minutes are per calendar contributor.'
+        'Uus arvestus kõigi näidatud nädalate kohta. Ühe osalejaga kalendrikirjed jäävad välja ja kattuv aeg läheb arvesse üks kord. Koosolekuaeg ja vähemalt 90-minutilised vahed tööajal on esitatud ühe kalendrikasutaja kohta.',
+        'Updated method for every week shown. Entries with only one participant are excluded and overlapping minutes count once. Scheduled meeting time and workday gaps of at least 90 minutes are per calendar contributor.'
       )
     ) +
     '</p><p style="color:#516773;font-size:12px;">' +
