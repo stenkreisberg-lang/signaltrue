@@ -42,6 +42,11 @@ test('legacy publication is closed for all roles before invoking any downstream 
     'resilience/team/example',
     'team-state/team/example/history',
     'team-state/org/example/summary',
+    'insights/team/example',
+    'insights/team/example/history',
+    'engagement-strain/team/example',
+    'signals/org/example/families',
+    'signals/team/example/families',
     'loop-closing/health-delta/example/pdf',
     'loop-closing/execution-drag/example',
   ]) {
@@ -56,6 +61,8 @@ test('legacy publication is closed for all roles before invoking any downstream 
     });
   }
   for (const name of [
+    'engagement-strain/report',
+    'signals/org/example/weekly-digest',
     'reports/send-weekly-email',
     'benchmarks/industry/compare',
     'loop-closing/compute-all/team',
@@ -74,6 +81,8 @@ test('live delivery, management, non-score and integration paths retain their ex
     'reports/weekly/team/sample/latest',
     'reports/monthly/org/example/leadership',
     'manager-intelligence/dashboard',
+    'signals/org/example',
+    'insights/experiments/example',
     'work-design',
     'integration-dashboard',
     'auth/me',

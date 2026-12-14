@@ -21,6 +21,11 @@ const retired = [
   '/api/leader/dashboard',
   '/api/resilience',
   '/api/team-state',
+  '/api/insights/team',
+  '/api/engagement-strain',
+  '/api/signals/team/:teamId/families',
+  '/api/signals/org/:orgId/families',
+  '/api/signals/org/:orgId/weekly-digest',
   '/api/loop-closing',
   '/api/reports/send-weekly-email',
 ];
