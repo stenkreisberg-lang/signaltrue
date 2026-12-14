@@ -1,3 +1,6 @@
+import {LOCAL_WINDOW} from './calendarEvidence.js';
+import {localRollingWindow} from '../utils/reportingPeriods.js';
+import {verifiedActors} from './workloadDirectory.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
 import Team from '../models/team.js';
@@ -150,7 +153,7 @@ export async function logTehnopolProductionDiagnostic() {
       const unrecognizedSenderCount = unmatchedChatSenderIds.filter(userId => !matchedIds.has(String(userId))).length;
       const latestOrgMetric = await IntegrationMetricsDaily.findOne({ orgId, teamId: null, userId: null })
         .sort({ date: -1 })
-        .select('date meetingDurationTotalHours7d meetingParticipantHours7d focusTimeAvailabilityHours messageCount7d afterHoursMessageRatio uniqueChannels7d meetingCount7d meetingInstanceCount7d')
+        .select('date calculationWindowVersion meetingDurationTotalHours7d meetingParticipantHours7d focusTimeAvailabilityHours messageCount7d afterHoursMessageRatio uniqueChannels7d meetingCount7d meetingInstanceCount7d')
         .lean();
       // Read-only source-to-snapshot reconciliation for the active customer tenant.
       // Never log source records, person identities, subjects or message content.
@@ -158,17 +161,23 @@ export async function logTehnopolProductionDiagnostic() {
       if (org.lifecycleStatus !== 'retired' && latestOrgMetric?.date) {
         const snapshotDay = new Date(latestOrgMetric.date);
         snapshotDay.setUTCHours(0, 0, 0, 0);
-        const lookback = new Date(snapshotDay.getTime() - 6 * 86400000);
-        const end = new Date(snapshotDay.getTime() + 86400000);
+        const bounds=latestOrgMetric.calculationWindowVersion===LOCAL_WINDOW ?
+          localRollingWindow(snapshotDay,org.settings?.timezone||'UTC') : null;
+        const lookback = bounds?.start || new Date(snapshotDay.getTime() - 6 * 86400000);
+        const end = bounds?.end || new Date(snapshotDay.getTime() + 86400000);
         // Report-wide snapshots include every stored eligible integration.
         // Querying only Outlook and Teams can manufacture a discrepancy when
         // older calendar or collaboration adapters contributed to the rollup.
         const query = { orgId, timestamp: { $gte: lookback, $lt: end } };
+        if(bounds) {
+          const ids=await verifiedActors(org);
+          if(ids) query.$or=[{source:{$nin:['microsoft-teams','microsoft-outlook']}},{actorUserId:{$in:ids}}];
+        }
         const eventLimit = 15000;
         const eventTotal = await WorkEvent.countDocuments(query);
         if (eventTotal <= eventLimit) {
           const sourceRows = await WorkEvent.find(query)
-            .select('source eventType actorUserId externalId timestamp metadata').lean();
+            .select('source eventType actorUserId externalId timestamp metadata.startTime metadata.endTime metadata.durationMinutes metadata.meetingInstanceIdHash metadata.meetingIdHash metadata.isCancelled metadata.isAllDay metadata.isFreeCalendarEvent metadata.isFocusBlock metadata.attendeeResponseStatus').lean();
           parity = compareStoredWorkPatternMetrics({
             events: sourceRows, snapshot: latestOrgMetric,
             workSchedule: {

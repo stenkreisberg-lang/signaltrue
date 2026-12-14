@@ -1,3 +1,4 @@
+import {comparableRows} from './calendarEvidence.js';
 import {sendWeeklyWithRetry} from './weeklyProviderRetry.js';
 import {currentReportRecipients,verifyClaimRecipients} from './reportRecipients.js';
 import WeeklyWorkReview from '../models/weeklyWorkReview.js';
@@ -1022,13 +1023,7 @@ export async function generateWeeklyBrief(orgId) {
   const twOrgMetricsArr = chooseLatestMetricRecords(twMetricsArr);
   const lwOrgMetricsArr = chooseLatestMetricRecords(lwMetricsArr);
   const sixWeekOrgMetricsArrRaw = chooseWeeklyMetricSnapshots(sixWeekMetricsArr);
-  const correctedHistoryExists = sixWeekOrgMetricsArrRaw.some(
-    record => record.calculationWindowVersion === 'rolling7-calendar-days-v2'
-  );
-  const sixWeekOrgMetricsArr = correctedHistoryExists
-    ? sixWeekOrgMetricsArrRaw.filter(record =>
-      record.calculationWindowVersion === 'rolling7-calendar-days-v2')
-    : sixWeekOrgMetricsArrRaw;
+  const sixWeekOrgMetricsArr = comparableRows(sixWeekOrgMetricsArrRaw);
   // Historic per-person trends must use each historical week's own population,
   // not the current-week count or a pooled six-week actor set.
   const historicalWeekWindows = Array.from({ length: 6 }, (_, i) =>

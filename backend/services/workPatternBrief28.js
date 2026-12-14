@@ -7,11 +7,21 @@ import WorkEvent from '../models/workEvent.js';
 import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
 import SavedBrief from '../models/workPatternBrief28.js';
 import { workloadRoster } from './workloadRoster.js';
-import { computeMeetingMetrics, isOutsideWorkingHours } from './integrationMetricsService.js';
+import {
+  computeMeetingMetrics,
+  isOutsideWorkingHours,
+  snapshotCommunication,
+} from './integrationMetricsService.js';
 import { completedReportingWeek, rollingReportingWeeks } from '../utils/reportingPeriods.js';
 
-const CAL = ['microsoft-outlook', 'google-calendar', 'microsoft-teams'];
-const CHAT = ['microsoft-teams', 'slack', 'google-chat'];
+import {
+  CAL,
+  CHAT,
+  filterCalendarEvents,
+  isMeeting,
+  MAX_CALENDAR_ENTRY_MINUTES,
+} from './calendarEvidence.js';
+export { MAX_CALENDAR_ENTRY_MINUTES };
 const SOURCE_NAMES = {
   'microsoft-outlook': 'Outlook',
   'google-calendar': 'Google Calendar',
@@ -20,62 +30,10 @@ const SOURCE_NAMES = {
   'google-chat': 'Google Chat',
 };
 const ROW_CAP = 100000;
-const MINUTE = 60000;
-export const MAX_CALENDAR_ENTRY_MINUTES = 480;
 const CALENDAR_REVISION = 2;
 const id = (v) => String(v || '');
 const round = (n) => Math.round(n * 10) / 10;
 const mean = (numbers) => round(numbers.reduce((sum, n) => sum + n, 0) / numbers.length);
-const intervalMinutes = (m) => {
-  const minutes = (+new Date(m?.endTime) - +new Date(m?.startTime)) / MINUTE;
-  return m?.startTime && m?.endTime && Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
-};
-const duration = (m) => {
-  const n = Number(m?.durationMinutes);
-  return Number.isFinite(n) && n > 0 ? n : intervalMinutes(m);
-};
-const occurrence = (event) => {
-  const m = event.metadata || {};
-  const providerKey =
-    m.meetingInstanceIdHash ||
-    id(event.externalId).replace(/-[a-f0-9]{24}$/i, '') ||
-    (m.meetingIdHash && id(m.meetingIdHash) + ':' + +new Date(m.startTime || event.timestamp)) ||
-    event._id;
-  // Never correlate unrelated provider IDs, even if they look alike.
-  return event.source + ':' + id(providerKey);
-};
-
-function filterCalendarEvents(eligible) {
-  const oversized = new Set();
-  let maximumMinutes = 0;
-  for (const event of eligible) {
-    // When the provider duration and recorded timestamps differ, neither can
-    // be used to sneak an over-long occurrence into the meeting/gap totals.
-    const minutes = Math.max(duration(event.metadata), intervalMinutes(event.metadata));
-    if (minutes > MAX_CALENDAR_ENTRY_MINUTES) {
-      oversized.add(occurrence(event));
-      maximumMinutes = Math.max(maximumMinutes, minutes);
-    }
-  }
-  return {
-    meetings: eligible.filter((event) => !oversized.has(occurrence(event))),
-    exclusion: oversized.size ? { entryCount: oversized.size, maximumMinutes } : null,
-  };
-}
-
-const isMeeting = (event) => {
-  const m = event.metadata || {};
-  return (
-    event.eventType === 'meeting' &&
-    CAL.includes(event.source) &&
-    !m.isCancelled &&
-    !m.isAllDay &&
-    !m.isFreeCalendarEvent &&
-    !m.isFocusBlock &&
-    m.attendeeResponseStatus !== 'declined' &&
-    duration(m) > 0
-  );
-};
 const sourceLabels = (events) => [...new Set(events.map((e) => SOURCE_NAMES[e.source]))].sort();
 const contributorIds = (events) => [...new Set(events.map((e) => id(e.actorUserId)))].sort();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -486,7 +444,7 @@ export async function readScopeActivity(
   }
 }
 
-async function generatePayload(org, reference) {
+async function generatePayload(org, reference, audit = false) {
   const schedule = {
     timezone: org.settings?.timezone || 'UTC',
     workdayStart: org.settings?.workdayStart || '09:00',
@@ -589,7 +547,29 @@ async function generatePayload(org, reference) {
     org.settings?.reportLanguage || (schedule.timezone === 'Europe/Tallinn' ? 'et' : 'en');
   for (const group of groups)
     group.nextAction = ACTION_TEXT[group.nextStep][locale === 'et' ? 0 : 1];
+  let calculationCheck;
+  if (audit) {
+    const label = new Intl.DateTimeFormat('sv-SE', { timeZone: schedule.timezone }).format(
+      new Date(+weeks.at(-1).end - 1)
+    );
+    const { meetingMetrics: calendar, messagingMetrics: chat } = snapshotCommunication(
+      events,
+      new Date(label + 'T00:00:00Z'),
+      { ...schedule, localEvidence: true }
+    );
+    const visible = (key) => groups[0].metrics.some((m) => m.key === key && m.current != null);
+    calculationCheck = {
+      meetings: visible('meeting_hours') ? calendar.meetingInstanceCount7d : null,
+      scheduled: visible('meeting_hours') ? round(calendar.meetingParticipantHours7d) : null,
+      recurring: visible('recurring_hours') ? round(calendar.recurringMeetingHours) : null,
+      transitions: visible('back_to_back') ? calendar.backToBackMeetingBlocks : null,
+      gaps: visible('focus_time') ? round(calendar.focusTimeAvailabilityHours) : null,
+      messages: visible('after_hours') ? chat.messageCount7d : null,
+      late: visible('after_hours') ? chat.afterHoursMessageCount : null,
+    };
+  }
   return {
+    ...(audit ? { calculationCheck } : {}),
     payload: {
       orgName: org.name,
       timezone: schedule.timezone,
@@ -797,11 +777,20 @@ export async function getSavedRollingBrief(org, reportId = null, options = {}) {
   return readBrief(org, await SavedBrief.findOne(filter).sort({ periodEnd: -1 }).lean(), options);
 }
 
-export async function previewRollingBrief(org, reference) {
-  const { payload, calendarExclusions } = await generatePayload(org, reference);
-  return serialize({ _id: reportKey(org, payload.periodEnd), payload, calendarExclusions }, null, {
-    includeCalendarDiagnostics: true,
-  });
+export async function previewRollingBrief(org, reference, audit = false) {
+  const { payload, calendarExclusions, calculationCheck } = await generatePayload(
+    org,
+    reference,
+    audit
+  );
+  const report = serialize(
+    { _id: reportKey(org, payload.periodEnd), payload, calendarExclusions },
+    null,
+    {
+      includeCalendarDiagnostics: true,
+    }
+  );
+  return audit ? { ...report, calculationCheck } : report;
 }
 function reportKey(org, end) {
   return new mongoose.Types.ObjectId(

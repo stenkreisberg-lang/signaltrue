@@ -35,6 +35,11 @@ const integrationMetricsDailySchema = new mongoose.Schema(
     // eight-date window and must not be silently mixed with corrected seven-day data.
     calculationWindowVersion: { type: String, default: null },
 
+    calendarContributors: Number,
+    messagingContributors: Number,
+    calendarCohort: {type:String,select:false},
+    messagingCohort: {type:String,select:false},
+
     // Date (normalized to 00:00 UTC)
     date: {
       type: Date,

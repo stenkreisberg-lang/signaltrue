@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import {localEvidence,LOCAL_WINDOW,UTC_WINDOW} from './calendarEvidence.js';
+import {localRollingWindow} from '../utils/reportingPeriods.js';
 import { verifiedActors } from './workloadDirectory.js';
 import WorkEvent from '../models/workEvent.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
@@ -49,6 +52,7 @@ export async function computeDailyMetrics(orgId, date = new Date()) {
     {actorUserId: {$in:verified}},
   ] } : {};
   const orgWorkSchedule = {
+    localEvidence: organization?.settings?.rollingWorkPatternBriefEnabled === true,
     timezone: organization?.settings?.timezone || 'UTC',
     workdayStart: organization?.settings?.workdayStart || '09:00',
     workdayEnd: organization?.settings?.workdayEnd || '17:00',
@@ -64,9 +68,14 @@ export async function computeDailyMetrics(orgId, date = new Date()) {
     orgWorkSchedule, actorScope
   );
 
-  // Compute team-level metrics
+  // Keep the leadership cohort in the organisation total but outside each
+  // department's employee baseline. Only use confirmed HR assignments.
+  const managers=teams.filter(team=>team.isActive!==false && team.structure?.source==='hr' &&
+    team.structure.verifiedAt && team.structure.managerUserId).map(team=>team.structure.managerUserId);
+  const departmentScope=orgWorkSchedule.localEvidence && managers.length
+    ? {...actorScope,actorUserId:{$nin:managers}} : actorScope;
   for (const team of teams) {
-    await computeTeamMetrics(orgId, team, normalizedDate, startOfDay, endOfDay, dataCoverage, orgWorkSchedule, actorScope);
+    await computeTeamMetrics(orgId, team, normalizedDate, startOfDay, endOfDay, dataCoverage, orgWorkSchedule, departmentScope);
   }
 
   console.log(`Daily metrics computation complete for org ${orgId}`);
@@ -77,24 +86,59 @@ export async function computeDailyMetrics(orgId, date = new Date()) {
  */
 export function resolveTeamWorkSchedule(team = {}, orgWorkSchedule = {}) {
   return {
+    ...(orgWorkSchedule.localEvidence ? { localEvidence:true } : {}),
     timezone: team.timezone || orgWorkSchedule.timezone || 'UTC',
     workdayStart: team.workConfig?.workdayStart || orgWorkSchedule.workdayStart || '09:00',
     workdayEnd: team.workConfig?.workdayEnd || orgWorkSchedule.workdayEnd || '17:00',
   };
 }
 
+function snapshotRange(date,endOfDay,schedule) {
+  const utcStart=new Date(+date-6*86400000);
+  if (!schedule.localEvidence) return { $gte:utcStart,$lt:endOfDay };
+  const {start,end}=localRollingWindow(date,schedule.timezone);
+  return { $gte:new Date(Math.min(+utcStart,+start)), $lt:new Date(Math.max(+endOfDay,+end)) };
+}
+
+export function snapshotCommunication(rows,date,schedule) {
+  if(!schedule.localEvidence) return {
+    meetingMetrics:computeMeetingMetrics(rows,date,schedule),
+    messagingMetrics:computeMessagingMetrics(rows,date,schedule)
+  };
+  const {meetings,messages,start}=localEvidence(rows,date,schedule);
+  const observed=events=>new Set(events.map(e=>String(e.actorUserId||'')).filter(Boolean)).size;
+  const signature=events=>createHash('sha256').update(JSON.stringify([...new Set(events.map(e=>
+    [e.actorUserId,e.teamId,e.source,e.metadata?.eventSource].join(':')))].sort())).digest('hex');
+  const coverage={
+    calendarContributors:observed(meetings), messagingContributors:observed(messages),
+    calendarCohort:signature(meetings), messagingCohort:signature(messages)
+  };
+  return {
+    coverage,
+    meetingMetrics:computeMeetingMetrics(meetings,start,schedule),
+    messagingMetrics:computeMessagingMetrics(messages,start,schedule)
+  };
+}
+
+// Read the union once. Non-calendar integrations keep their original UTC bins.
+function scopedRows(rows,date,end,schedule) {
+  const {start:localStart,end:localEnd}=localRollingWindow(date,schedule.timezone);
+  return rows.filter(r=>['meeting','message'].includes(r.eventType)
+    ? r.timestamp>=localStart && r.timestamp<localEnd : +r.timestamp>=+date-6*86400000 && r.timestamp<end);
+}
+
 async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataCoverage, orgWorkSchedule, actorScope) {
   const teamId = team._id;
+  const workSchedule = resolveTeamWorkSchedule(team,orgWorkSchedule);
   // Get events for this team in the date range (7-day window for rolling metrics)
-  const window7dStart = new Date(date);
-  window7dStart.setDate(window7dStart.getDate() - 6);
-
-  const events = await WorkEvent.find({
+  const rows = await WorkEvent.find({
     ...actorScope,
     orgId,
     teamId,
-    timestamp: { $gte: window7dStart, $lt: endOfDay },
+    timestamp: snapshotRange(date,endOfDay,workSchedule),
   }).lean();
+  const events=workSchedule.localEvidence ? scopedRows(rows,date,endOfDay,workSchedule) : rows;
+  const version=workSchedule.localEvidence?LOCAL_WINDOW:UTC_WINDOW;
 
   // Notion orphan detection needs 30 days of history; keep the normal
   // seven-day window for all other metrics to avoid inflating event counts.
@@ -109,11 +153,10 @@ async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataC
   const taskMetrics = computeTaskMetrics(events, date);
 
   // Compute email metrics (Gmail)
-  const workSchedule = resolveTeamWorkSchedule(team, orgWorkSchedule);
   const emailMetrics = computeEmailMetrics(events, date, workSchedule);
 
   // Compute meeting metrics (Google Meet/Calendar/Microsoft Outlook)
-  const meetingMetrics = computeMeetingMetrics(events, date, workSchedule);
+  const {meetingMetrics,messagingMetrics,coverage}=snapshotCommunication(rows,date,workSchedule);
 
   // Compute Notion metrics
   const notionMetrics = computeNotionMetrics(events, date, notionHistoryEvents);
@@ -124,11 +167,9 @@ async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataC
   // Compute Basecamp metrics
   const basecampMetrics = computeBasecampMetrics(events, date);
 
-  // Compute messaging metrics (Slack/Teams/Google Chat)
-  const messagingMetrics = computeMessagingMetrics(events, date, workSchedule);
 
   // Get baseline data for robust-z calculations
-  const baseline = await getTrailingBaseline(orgId, teamId, null, date, 28);
+  const baseline = await getTrailingBaseline(orgId, teamId, null, date, 28, version);
 
   // Compute Category-King composite metrics
   const compositeMetrics = computeCompositeMetrics(
@@ -163,7 +204,8 @@ async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataC
           dataCoverage,
         },
         sources,
-        calculationWindowVersion: 'rolling7-calendar-days-v2',
+        calculationWindowVersion: version,
+        ...(coverage || {}),
         eventsProcessed: events.length,
         confidence,
       },
@@ -176,14 +218,13 @@ async function computeTeamMetrics(orgId, team, date, startOfDay, endOfDay, dataC
  * Compute org-level aggregate metrics
  */
 async function computeOrgMetrics(orgId, date, startOfDay, endOfDay, dataCoverage, workSchedule, actorScope) {
-  const window7dStart = new Date(date);
-  window7dStart.setDate(window7dStart.getDate() - 6);
-
-  const events = await WorkEvent.find({
+  const rows = await WorkEvent.find({
     ...actorScope,
     orgId,
-    timestamp: { $gte: window7dStart, $lt: endOfDay },
+    timestamp: snapshotRange(date,endOfDay,workSchedule),
   }).lean();
+  const events=workSchedule.localEvidence ? scopedRows(rows,date,endOfDay,workSchedule) : rows;
+  const version=workSchedule.localEvidence?LOCAL_WINDOW:UTC_WINDOW;
 
   const notionHistoryEvents = await WorkEvent.find({
     orgId,
@@ -193,13 +234,12 @@ async function computeOrgMetrics(orgId, date, startOfDay, endOfDay, dataCoverage
 
   const taskMetrics = computeTaskMetrics(events, date);
   const emailMetrics = computeEmailMetrics(events, date, workSchedule);
-  const meetingMetrics = computeMeetingMetrics(events, date, workSchedule);
+  const {meetingMetrics,messagingMetrics,coverage}=snapshotCommunication(rows,date,workSchedule);
   const notionMetrics = computeNotionMetrics(events, date, notionHistoryEvents);
   const crmMetrics = computeCRMMetrics(events, date);
   const basecampMetrics = computeBasecampMetrics(events, date);
-  const messagingMetrics = computeMessagingMetrics(events, date, workSchedule);
 
-  const baseline = await getTrailingBaseline(orgId, null, null, date, 28);
+  const baseline = await getTrailingBaseline(orgId, null, null, date, 28, version);
   const compositeMetrics = computeCompositeMetrics(
     taskMetrics,
     emailMetrics,
@@ -228,7 +268,8 @@ async function computeOrgMetrics(orgId, date, startOfDay, endOfDay, dataCoverage
           dataCoverage,
         },
         sources,
-        calculationWindowVersion: 'rolling7-calendar-days-v2',
+        calculationWindowVersion: version,
+        ...(coverage || {}),
         eventsProcessed: events.length,
         confidence,
       },
@@ -1010,7 +1051,7 @@ function computeCompositeMetrics(taskMetrics, emailMetrics, meetingMetrics, crmM
 // BASELINE COMPUTATION
 // ============================================================
 
-async function getTrailingBaseline(orgId, teamId, userId, date, days) {
+async function getTrailingBaseline(orgId, teamId, userId, date, days, version) {
   const startDate = new Date(date);
   startDate.setDate(startDate.getDate() - days);
 
@@ -1018,8 +1059,9 @@ async function getTrailingBaseline(orgId, teamId, userId, date, days) {
     orgId,
     date: { $gte: startDate, $lt: date },
   };
-  if (teamId) query.teamId = teamId;
-  if (userId) query.userId = userId;
+  query.teamId=teamId||null;
+  query.userId=userId||null;
+  query.calculationWindowVersion=version;
 
   const historicalMetrics = await IntegrationMetricsDaily.find(query).sort({ date: -1 }).lean();
 
@@ -1187,105 +1229,23 @@ function percentile(arr, p) {
   return sorted[Math.max(0, index)];
 }
 
-/**
- * Compute weekly rollups for an organization
- * Aggregates daily metrics into weekly summaries
- */
-export async function computeWeeklyRollups(orgId) {
-  const now = new Date();
-  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-  console.log(`Computing weekly rollups for org ${orgId}`);
-
-  // Get all daily metrics from the past week
-  const dailyMetrics = await IntegrationMetricsDaily.find({
-    orgId,
-    date: { $gte: weekAgo, $lte: now },
-    granularity: 'daily',
-  }).lean();
-
-  if (dailyMetrics.length === 0) {
-    console.log(`No daily metrics found for org ${orgId}`);
-    return null;
-  }
-
-  // Group by scope (org, team, user)
-  const byScope = {};
-  for (const metric of dailyMetrics) {
-    const key = `${metric.scope?.level || 'org'}-${metric.scope?.teamId || 'all'}-${metric.scope?.userId || 'all'}`;
-    if (!byScope[key]) {
-      byScope[key] = [];
-    }
-    byScope[key].push(metric);
-  }
-
-  // Create weekly rollup for each scope
-  const rollups = [];
-  for (const metrics of Object.values(byScope)) {
-    const avgMetrics = {
-      taskCompletionRate: average(metrics.map((m) => m.taskCompletionRate)),
-      wipCurrent: average(metrics.map((m) => m.wipCurrent)),
-      cycleTimeMedianHours: average(metrics.map((m) => m.cycleTimeMedianHours)),
-      reopenRate: average(metrics.map((m) => m.reopenRate)),
-      afterHoursRatio: average(metrics.map((m) => m.afterHoursRatio)),
-      meetingMinutesTotal: sum(metrics.map((m) => m.meetingMinutesTotal)),
-      avgRecoveryMinutes: average(metrics.map((m) => m.avgRecoveryMinutes)),
-      categoryKingMetrics: {
-        cvir: average(metrics.map((m) => m.categoryKingMetrics?.cvir)),
-        rci: average(metrics.map((m) => m.categoryKingMetrics?.rci)),
-        wap: average(metrics.map((m) => m.categoryKingMetrics?.wap)),
-        pis: average(metrics.map((m) => m.categoryKingMetrics?.pis)),
-      },
-    };
-
-    const sample = metrics[0];
-    const weeklyMetric = {
-      orgId,
-      date: normalizeToUTC(now),
-      granularity: 'weekly',
-      scope: sample.scope,
-      ...avgMetrics,
-      dataCoverage: sample.dataCoverage,
-    };
-
-    rollups.push(weeklyMetric);
-  }
-
-  // Upsert weekly rollups
-  for (const rollup of rollups) {
-    await IntegrationMetricsDaily.findOneAndUpdate(
-      {
-        orgId: rollup.orgId,
-        date: rollup.date,
-        granularity: 'weekly',
-        'scope.level': rollup.scope?.level,
-        'scope.teamId': rollup.scope?.teamId,
-        'scope.userId': rollup.scope?.userId,
-      },
-      { $set: rollup },
-      { upsert: true }
-    );
-  }
-
-  console.log(`Created ${rollups.length} weekly rollups for org ${orgId}`);
-  return rollups;
-}
-
-function sum(arr) {
-  const valid = arr.filter((v) => v != null && !isNaN(v));
-  return valid.reduce((a, b) => a + b, 0);
+// Sunday already holds a complete seven-day measurement for each scope.
+// Summing seven overlapping windows multiplies activity and writing a second
+// granularity to the same collection collides with its unique scope/day key.
+export async function computeWeeklyRollups(orgId, now=new Date()) {
+  const sunday=normalizeToUTC(now);
+  sunday.setUTCDate(sunday.getUTCDate()-(sunday.getUTCDay() || 7));
+  const records=await IntegrationMetricsDaily.find({
+    orgId,date:sunday,userId:null,calculationWindowVersion:{$in:[LOCAL_WINDOW,UTC_WINDOW]}
+  }).select('teamId date calculationWindowVersion meetingInstanceCount7d messageCount7d').lean();
+  if (!records.some(r=>!r.teamId)) throw new Error('Missing completed organisation snapshot for '+sunday.toISOString().slice(0,10));
+  return records;
 }
 
 function subtractDays(date, days) {
   const result = new Date(date);
   result.setDate(result.getDate() - days);
   return result;
-}
-
-function average(arr) {
-  const valid = arr.filter((v) => v != null && !isNaN(v));
-  if (valid.length === 0) return null;
-  return valid.reduce((a, b) => a + b, 0) / valid.length;
 }
 
 export default {

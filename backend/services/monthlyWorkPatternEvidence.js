@@ -1,3 +1,4 @@
+import {LOCAL_WINDOW,UTC_WINDOW,comparableRows} from './calendarEvidence.js';
 import WorkEvent from '../models/workEvent.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 
@@ -19,8 +20,8 @@ export async function readMonthlyWorkPatterns(orgId, start, end, members, minimu
   const [rows, counts] = await Promise.all([
     IntegrationMetricsDaily.find({
       orgId, userId: null, teamId: null, date: { $in: dates },
-      calculationWindowVersion: 'rolling7-calendar-days-v2',
-    }).select('date meetingParticipantHours7d meetingInstanceCount7d backToBackMeetingBlocks messageCount7d afterHoursMessageCount rci').lean(),
+      calculationWindowVersion: {$in:[LOCAL_WINDOW,UTC_WINDOW]},
+    }).select('date calculationWindowVersion calendarContributors messagingContributors meetingParticipantHours7d meetingInstanceCount7d backToBackMeetingBlocks messageCount7d afterHoursMessageCount rci').lean(),
     WorkEvent.aggregate([
       { $match: { orgId, timestamp: { $gte: from, $lt: until },
         actorUserId: { $in: members }, eventType: { $in: ['meeting', 'meet_started', 'message'] } } },
@@ -32,13 +33,13 @@ export async function readMonthlyWorkPatterns(orgId, start, end, members, minimu
       { $group: { _id: { week: '$_id.week', source: '$_id.source' }, count: { $sum: 1 } } },
     ]),
   ]);
-  return summarizeMonthlyWorkPatterns(rows, counts, minimum);
+  return summarizeMonthlyWorkPatterns(comparableRows(rows), counts, minimum);
 }
 
 export function summarizeMonthlyWorkPatterns(rows, counts, minimum) {
   const coverage = new Map(counts.map(({ _id, count }) =>
     [new Date(_id.week).getTime() + ':' + _id.source, count]));
-  const represented = (row, source) => (coverage.get((+new Date(row.date) - 6 * DAY) + ':' + source) || 0) >= minimum;
+  const represented = (row, source) => row.calculationWindowVersion===LOCAL_WINDOW ? row[source+'Contributors']>=minimum : (coverage.get((+new Date(row.date) - 6 * DAY) + ':' + source) || 0) >= minimum;
   const calendar = rows.filter(row => represented(row, 'calendar'));
   const messaging = rows.filter(row => represented(row, 'messaging') && row.messageCount7d > 0 &&
     Number.isFinite(row.afterHoursMessageCount) && row.afterHoursMessageCount >= 0 &&

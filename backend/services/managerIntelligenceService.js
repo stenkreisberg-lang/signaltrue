@@ -1,3 +1,4 @@
+import {LOCAL_WINDOW,UTC_WINDOW} from './calendarEvidence.js';
 import {readMailSeries} from './outlookMailEvidence.js';
 import {workPatternLabels} from './workPatternDecision.js';
 import {readScopeActivity} from './workPatternBrief28.js';
@@ -156,7 +157,7 @@ export async function getScopedTeamMeasurements({ orgId, team, now = new Date(),
   const teamId = team._id;
   const start = new Date(utcMonday(now).getTime() - 27 * 7 * DAY);
   const [records, roster] = await Promise.all([
-    IntegrationMetricsDaily.find({ orgId, teamId, userId: null, date: { $gte: start, $lte: now } }).sort({date:1}).lean(),
+    IntegrationMetricsDaily.find({ orgId, teamId, userId: null, date: { $gte: start, $lte: now } }).select('+calendarCohort +messagingCohort').sort({date:1}).lean(),
     User.find({orgId,teamId,accountStatus:{$ne:'inactive'}}).select('_id').lean(),
   ]);
   const population = roster.length;
@@ -208,13 +209,14 @@ export async function getScopedTeamMeasurements({ orgId, team, now = new Date(),
     ['recurring_load', 'Recurring share of meeting hours', '%', 'recurringLoadPct', 'calendar'],
     ['fragmentation', 'Calendar fragmentation', '/100', 'calendarFragmentation', 'calendar'],
   ];
-  const versions = new Map(records.map(r => [utcDay(r.date), r.calculationWindowVersion]));
+  const versions = new Map(records.map(r => [utcDay(r.date), r]));
   const trendSeries = dimensions.map(([key,label,unit,property,source]) => {
     const evidence = eligible.points.map(p => {
       const value = p[property] ?? null;
-      const version = versions.get(p.sampledOn);
-      const cohort = sourceKeys[source][p.date];
-      const comparisonKey = version === 'rolling7-calendar-days-v2' && cohort && Number.isFinite(value)
+      const row = versions.get(p.sampledOn);
+      const version=row?.calculationWindowVersion;
+      const cohort = version===LOCAL_WINDOW ? row[source+'Cohort'] : sourceKeys[source][p.date];
+      const comparisonKey = [LOCAL_WINDOW,UTC_WINDOW].includes(version) && cohort && Number.isFinite(value)
         ? version + ':' + new Date(p.sampledOn).getUTCDay() + ':' + cohort : null;
       return {date:p.date, sampledOn:p.sampledOn, value, verified:Number.isFinite(value), comparisonKey};
     });

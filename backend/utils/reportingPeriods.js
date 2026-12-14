@@ -46,3 +46,10 @@ export function rollingReportingWeeks(reference = new Date(), timeZone = 'UTC', 
     end: localMidnightUtc(day - (count - i - 1) * 7 * DAY, timeZone),
   }));
 }
+
+// The stored day is a UTC date label, not a local midnight instant.
+export function localRollingWindow(label, zone) {
+  const d=new Date(label);
+  const day=Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return {start:localMidnightUtc(day-6*DAY,zone),end:localMidnightUtc(day+DAY,zone)};
+}

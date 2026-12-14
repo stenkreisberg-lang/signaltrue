@@ -667,6 +667,16 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
           {c.mailEnabled ? 'enabled' : 'disabled'} · Enabled directory members{' '}
           {c.enabledMembers ?? '?'}/{c.mapped ?? '?'}
         </p>
+        {c.calculation && (
+          <p>
+            Current calculation · Unique meetings {c.calculation.meetings ?? '—'} · Scheduled
+            participant-hours {c.calculation.scheduled ?? '—'} · Recurring participant-hours{' '}
+            {c.calculation.recurring ?? '—'} · Back-to-back transitions{' '}
+            {c.calculation.transitions ?? '—'} · Calendar gaps of 90+ min{' '}
+            {c.calculation.gaps ?? '—'} h · Messages {c.calculation.messages ?? '—'} · After hours{' '}
+            {c.calculation.late ?? '—'}
+          </p>
+        )}
         {g ? (
           <p>
             Unassigned Teams messages · Guests {g.guest} · Disabled {g.disabled} · Unmapped members{' '}
