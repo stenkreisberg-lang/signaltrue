@@ -123,7 +123,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     const activity = req.query.view === 'activity';
     if (activity && (!requested || preview || req.query.format))
       return res.status(400).json({message:'A saved report is required'});
-    let report = preview ? await previewRollingBrief(org,reference) : requested
+    let report = preview ? await previewRollingBrief(org,reference,true) : requested
       ? await getSavedRollingBrief(org, requested, options)
       : await getLatestRollingBrief(org, options);
     if (!report) return res.status(404).json({ message: 'Saved report unavailable' });
@@ -147,7 +147,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     if(preview){
       const {html}=renderWorkPatternBrief28Email(report,{appUrl:process.env.FRONTEND_URL||'https://www.signaltrue.ai'});
       const checks=await inspectReportReadiness(org._id,report.latestWeekStart,report.periodEnd);
-      return res.json({html,checks,preview:true});
+      return res.json({html,checks:{...checks,calculation:report.calculationCheck},preview:true});
     }
     if (req.query.format === 'email') {
       const {html} = renderWorkPatternBrief28Email(report, {

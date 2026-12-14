@@ -541,8 +541,8 @@ async function runWeeklyRollups() {
 
   for (const orgId of orgs) {
     try {
-      await computeWeeklyRollups(orgId);
-      console.log(`[Weekly] Org ${orgId}: Weekly rollups computed`);
+      const records=await computeWeeklyRollups(orgId);
+      console.log(`[Weekly] Org ${orgId}: ${records.length} completed rolling snapshots for ${records[0].date.toISOString().slice(0,10)}`);
     } catch (error) {
       console.error(`[Weekly Error] Org ${orgId}:`, error.message);
     }

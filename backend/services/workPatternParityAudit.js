@@ -1,3 +1,4 @@
+import {LOCAL_WINDOW,localEvidence} from './calendarEvidence.js';
 import { computeMeetingMetrics, computeMessagingMetrics } from './integrationMetricsService.js';
 
 const trackedFields = [
@@ -17,8 +18,9 @@ export function compareStoredWorkPatternMetrics({ events = [], snapshot, workSch
   const day = new Date(snapshot.date);
   if (!Number.isFinite(day.getTime())) return { status: 'INVALID_DATE', checks: [], period: null };
   day.setUTCHours(0, 0, 0, 0);
-  const start = new Date(day.getTime() - 6 * 86400000);
-  const end = new Date(day.getTime() + 86400000);
+  const local = snapshot.calculationWindowVersion===LOCAL_WINDOW ? localEvidence(events,day,workSchedule) : null;
+  const start = local?.start || new Date(day.getTime() - 6 * 86400000);
+  const end = local?.end || new Date(day.getTime() + 86400000);
   const matchedEvents = events.filter(e => {
     const t = new Date(e.timestamp).getTime();
     return Number.isFinite(t) && t >= start.getTime() && t < end.getTime();
@@ -28,15 +30,15 @@ export function compareStoredWorkPatternMetrics({ events = [], snapshot, workSch
   // here incorrectly reports a discrepancy against a correctly computed
   // org-wide meeting snapshot.
   const calendarEventSources = ['microsoft-outlook', 'google-calendar', 'calendar', 'meet'];
-  const calendarEvents = matchedEvents.filter(e =>
+  const calendarEvents = local?.meetings || matchedEvents.filter(e =>
     e.eventType === 'meeting' ||
     (e.eventType === 'meet_started' && calendarEventSources.includes(e.source)));
   // Match the canonical event-type definition: calls and calendar meetings
   // from a collaboration provider cannot inflate message observations.
   const messagingSources = ['microsoft-teams', 'slack', 'google-chat'];
-  const messageEvents = matchedEvents.filter(e => e.eventType === 'message');
-  const meeting = calendarEvents.length ? computeMeetingMetrics(calendarEvents, day, workSchedule) : {};
-  const messaging = messageEvents.length ? computeMessagingMetrics(messageEvents, day, workSchedule) : {};
+  const messageEvents = local?.messages || matchedEvents.filter(e => e.eventType === 'message');
+  const meeting = calendarEvents.length ? computeMeetingMetrics(calendarEvents, start, workSchedule) : {};
+  const messaging = messageEvents.length ? computeMessagingMetrics(messageEvents, start, workSchedule) : {};
   const checks = trackedFields.map(([field, metric, source, tolerance]) => {
     const stored = snapshot[field];
     const recalculated = source === 'calendar' ? meeting[metric] : messaging[metric];

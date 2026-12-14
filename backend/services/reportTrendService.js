@@ -1,3 +1,4 @@
+import {comparableRows,LOCAL_WINDOW} from './calendarEvidence.js';
 import mongoose from 'mongoose';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 import WorkEvent from '../models/workEvent.js';
@@ -128,11 +129,10 @@ export function buildReportTrendSeries(records, now = new Date(), options = {}) 
   // Never mix the corrected seven-day definition with legacy eight-date snapshots.
   // Older, unversioned data remain usable in isolated legacy tests, but once any
   // corrected data exist, only corrected samples can support the trend.
-  const hasCorrected = orgRecords.some(r => r.calculationWindowVersion === 'rolling7-calendar-days-v2');
-  const org = hasCorrected ? orgRecords.filter(r =>
-    r.calculationWindowVersion === 'rolling7-calendar-days-v2') : orgRecords;
-  const anchorDay = options.anchorDay ?? chooseAnchor(org, currentMonday);
-  const weekly = buildWeekly(org, now, anchorDay);
+  const org = comparableRows(orgRecords);
+  const closed = comparableRows(orgRecords.filter(r=>new Date(r.date)<currentMonday));
+  const anchorDay = options.anchorDay ?? chooseAnchor(closed, currentMonday);
+  const weekly = buildWeekly(closed, now, anchorDay);
   const byDate = new Map(org.map(r => [dayKey(r.date), r]));
   const daily = [];
   const midnight = new Date(now); midnight.setUTCHours(0, 0, 0, 0);
@@ -148,7 +148,7 @@ export function buildReportTrendSeries(records, now = new Date(), options = {}) 
   return { weekly, daily, currentPartial: current ? observation(current.date, current, { complete: false }) : null,
     lastObservedDate: last ? dayKey(last.date) : null, stale: lastAgeDays > 10,
     anchorDay, metrics: TREND_METRICS, insights,
-    method: 'Completed UTC Mon–Sun weeks. Each point uses the same UTC observation weekday and its recorded rolling-seven-day window. The current incomplete week is separate. Missing sampled dates are gaps, not zeros; no interpolation or causal claims.' };
+    method: org.at(-1)?.calculationWindowVersion===LOCAL_WINDOW ? 'Completed local weeks. Calendar entries longer than eight hours are excluded. A change of measurement method starts a new comparison period.' : 'Completed UTC Mon–Sun weeks. Each point uses the same UTC observation weekday and its recorded rolling-seven-day window. The current incomplete week is separate. Missing sampled dates are gaps, not zeros; no interpolation or causal claims.' };
 }
 const displayName = text => String(text || '').replace(/[<>]/g, '').slice(0, 80);
 const catchAll = name => /^(unassigned|general|other|default|no[ -]?team)$/i.test(String(name || '').trim());
@@ -178,16 +178,16 @@ export function buildEligibleTeamTrends({ records, teams, activeMemberCounts, ac
       members < floor || (Number(team.metadata?.actualSize) > 0 && team.metadata.actualSize < floor)) continue;
     const rawTeamRecords = allRecords.filter(r => id(r.teamId) === key);
     // Do not mix the old calculation window with corrected rolling-seven-day snapshots.
-    const corrected = rawTeamRecords.some(r => r.calculationWindowVersion === 'rolling7-calendar-days-v2');
-    const teamRecords = corrected
-      ? rawTeamRecords.filter(r => r.calculationWindowVersion === 'rolling7-calendar-days-v2')
-      : rawTeamRecords;
+    const teamRecords = comparableRows(rawTeamRecords.filter(r=>new Date(r.date)<monday(now)));
+    const dates = new Map(teamRecords.map(r=>[dayKey(r.date),r]));
     const weekly = buildWeekly(teamRecords, now, anchorDay, 26, (_record, weekStart) =>
       (actorsByWeek[key + ':' + dayKey(weekStart)] || 0) >= floor);
     const normalized = weekly.map(p => {
+      const snapshot=dates.get(p.sampledOn);
+      const local=snapshot?.calculationWindowVersion===LOCAL_WINDOW;
       const actors = actorsByWeek[key + ':' + p.date] || 0;
-      const calendar = (calendarActorsByWeek || actorsByWeek)[key + ':' + p.date] || 0;
-      const messaging = (messagingActorsByWeek || actorsByWeek)[key + ':' + p.date] || 0;
+      const calendar = local ? snapshot.calendarContributors : (calendarActorsByWeek || actorsByWeek)[key + ':' + p.date] || 0;
+      const messaging = local ? snapshot.messagingContributors : (messagingActorsByWeek || actorsByWeek)[key + ':' + p.date] || 0;
       const eligible = actors >= floor && p.measured;
       const eligibleCalendar = eligible && calendar >= floor;
       const eligibleMessaging = eligible && messaging >= floor;
@@ -288,9 +288,12 @@ export async function getReportTrendSeries(orgId, now = new Date(), { includeTea
     }
     return seen.size;
   };
+  const actual = new Map(records.filter(r=>!r.teamId && !r.userId && r.calculationWindowVersion===LOCAL_WINDOW)
+    .map(r=>[dayKey(r.date),r.calendarContributors]));
   const normalise = point => {
     if (!point) return point;
-    const actors = countActors(point.sampledOn || point.sourceDate);
+    const sample=point.sampledOn || point.sourceDate;
+    const actors = actual.has(sample) ? actual.get(sample) : countActors(sample);
     return { ...point, representedCalendarActors: actors,
       meeting_hours: actors > 0 && Number.isFinite(point.meeting_hours) ? fixed(point.meeting_hours / actors) : null,
       focus_time: actors > 0 && Number.isFinite(point.focus_time) ? fixed(point.focus_time / actors) : null };
