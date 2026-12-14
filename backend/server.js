@@ -1,3 +1,4 @@
+import { retireScoreRoutes } from './middleware/retireScoreRoutes.js';
 import workDesignRoutes from './routes/workDesign.js';
 import { runWeekly } from './services/v5/weekly.js';
 // Force redeploy
@@ -449,6 +450,7 @@ async function main() {
       }
     });
 
+    retireScoreRoutes(app, authenticateToken);
     app.use('/api/admin-export', adminExportRoutes);
     app.use('/api/benchmarks', benchmarksRoutes);
     app.use('/api/oneonone', authenticateToken, oneOnOneRoutes);
@@ -478,13 +480,6 @@ async function main() {
     app.use('/api/interventions', interventionsRoutes);
     app.use('/api/privacy', privacyRoutes);
     app.use('/api/comparisons', comparisonsRoutes);
-    // Legacy indices and flat exports cannot demonstrate per-cell cohort safety.
-    // Keep source records and internal calculation jobs intact.
-    app.use(['/api/bdi','/api/indices','/api/capacity/team','/api/manager-overload',
-      '/api/export/metrics-csv','/api/export/drift-csv'],authenticateToken,(_req,res)=>{
-      res.set('Cache-Control','private, no-store');
-      return res.status(410).json({available:false,code:'RETIRED_MEASURE',methodology:'/methodology'});
-    });
     app.use('/api', bdiRoutes);
     app.use('/api/narrative', narrativeRoutes);
     app.use('/api/focus', focusRoutes);
