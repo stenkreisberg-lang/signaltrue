@@ -524,10 +524,12 @@ function summarizeMeetingTransitions(meetingStarts) {
 }
 
 export function computeCalendarTransitionEvidence(events, date) {
-  return summarizeMeetingTransitions(meetingStartsInWindow(events, date));
+  // The repair projection must not write privacy guard counts to stored metrics.
+  const { transitionContributors: _private, ...evidence } = summarizeMeetingTransitions(meetingStartsInWindow(events, date));
+  return evidence;
 }
 
-export function computeMeetingMetrics(events, date, workSchedule = {}) {
+export function computeMeetingMetrics(events, date, workSchedule = {}, { includeGuardCounts = false } = {}) {
   const meetingStarts = meetingStartsInWindow(events, date);
   const {
     meetingInstanceCount7d: meetingCount7d,
@@ -563,7 +565,7 @@ export function computeMeetingMetrics(events, date, workSchedule = {}) {
     adHocMeetingCount7d,
     adHocMeetingRate7d,
     backToBackMeetingBlocks,
-    transitionContributors,
+    ...(includeGuardCounts ? { transitionContributors } : {}),
     meetingFragmentationIndex,
     avgGapBetweenMeetingsMins,
     meetingsWithExternalParticipants,

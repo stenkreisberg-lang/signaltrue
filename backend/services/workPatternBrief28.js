@@ -180,7 +180,9 @@ export function buildRollingWorkPatternSeries({
     const messagingObserved = messagingPeople.length >= minimum;
     // The existing measurement helper only applies a lower bound. Passing the
     // bin's start keeps the bound outside these pre-filtered local dates.
-    const calendar = calendarObserved ? computeMeetingMetrics(meetings, start, schedule) : null;
+    const calendar = calendarObserved
+      ? computeMeetingMetrics(meetings, start, schedule, { includeGuardCounts: true })
+      : null;
     const sample = (value, actors, evidence, flagged = false) => ({
       value: Number.isFinite(value) ? round(value) : null,
       actors,
