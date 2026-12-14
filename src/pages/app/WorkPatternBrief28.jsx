@@ -56,6 +56,12 @@ const names = {
     'Saabunud kirjad ei näita töötamist.',
     'Incoming mail is not evidence of work.',
   ],
+  email_after_hours_count: [
+    'Outlook · töövälisel ajal saadetud kirjad',
+    'Outlook · emails sent after hours',
+    'Töövälisel ajal saadetud kirjade arv. Saabunud kirju ei arvestata.',
+    'Sent outside working hours. Incoming messages are excluded.',
+  ],
   email_after_hours: [
     'Töövälisel ajal saadetud kirjade osakaal',
     'After-hours share of sent mail',
@@ -181,6 +187,7 @@ export function WorkPatternBrief28({
   supportPreview = false,
   privacyRestricted = false,
   activityAvailable = false,
+  archiveRestricted = false,
   activity = false,
   calendarDiagnostics,
 }) {
@@ -356,11 +363,20 @@ export function WorkPatternBrief28({
                     'See Teams message counts and back-to-back meetings.'
                   )}
             </span>
-            <Link to={activity ? pageLink : pageLink + '&view=activity'}>
-              {activity
-                ? t('Ava saadetud aruanne', 'Open saved report')
-                : t('Vaata lisamõõdikuid', 'View additional metrics')}
-            </Link>
+            {archiveRestricted ? (
+              <span>
+                {t(
+                  'Algse aruande rühmade suurust ei saa praeguste privaatsusreeglite järgi kinnitada. Seetõttu näed siin ainult uuesti arvutatud koondandmeid.',
+                  'The original group sizes cannot be verified under current privacy rules. Only recalculated totals are shown here.'
+                )}
+              </span>
+            ) : (
+              <Link to={activity ? pageLink : pageLink + '&view=activity'}>
+                {activity
+                  ? t('Ava saadetud aruanne', 'Open saved report')
+                  : t('Vaata lisamõõdikuid', 'View additional metrics')}
+              </Link>
+            )}
           </div>
         )}
         {(!overview || report.groups.length > 1) && (
@@ -557,7 +573,7 @@ export function WorkPatternBrief28({
             )}
           </p>
         )}
-        {!overview && !activity && selected.key === 'organisation' && (
+        {!overview && !activity && !privacyRestricted && selected.key === 'organisation' && (
           <div className="wp28-footer">
             <Link to={pageLink + '&format=email'}>
               <Mail size={14} aria-hidden />
@@ -581,6 +597,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
     ? ''
     : reportId + ':' + email + ':' + (previewOrg || '') + ':' + activity;
   const [result, setResult] = useState(null);
+  const [mobile, setMobile] = useState(false);
   useEffect(() => {
     if (!request) return undefined;
     let active = true;
@@ -695,11 +712,26 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
         ) : (
           <p>Directory check unavailable</p>
         )}
+        <button
+          type="button"
+          className="my-2 rounded border border-slate-400 px-3 py-2"
+          aria-pressed={mobile}
+          onClick={() => setMobile(!mobile)}
+        >
+          Mobile preview · 360 px
+        </button>
         <iframe
           title="Weekly email"
           sandbox=""
           srcDoc={result.data.html}
-          style={{ width: '100%', height: '82vh', border: 0 }}
+          style={{
+            width: '100%',
+            maxWidth: mobile ? '360px' : '100%',
+            height: '82vh',
+            border: 0,
+            display: 'block',
+            margin: '0 auto',
+          }}
         />
       </main>
     );

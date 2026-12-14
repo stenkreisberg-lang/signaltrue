@@ -21,6 +21,10 @@ export const mailLabels = {
     'Outlook · esimese otsese vastuse mediaanaeg (kuni 7 päeva)',
     'Outlook · median time to first direct reply within 7 days',
   ],
+  email_after_hours_count: [
+    'Outlook · töövälisel ajal saadetud kirjad',
+    'Outlook · emails sent after hours',
+  ],
 };
 const id = (x) => String(x || '');
 const round = (n) => Math.round(n * 10) / 10;
@@ -76,6 +80,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
             (e) =>
               e.timestamp >= start &&
               e.timestamp < end &&
+              owners.has(id(e.actorUserId)) &&
               owners.get(id(e.actorUserId)) === id(e.teamId)
           )
           .map((e) => [id(e._id), e])
@@ -108,9 +113,10 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     // component next to its denominator, even as a percentage.
     function point(value, basis, subset) {
       const people = unique(basis);
-      const privatePart = (part) => privateCell(part,minimum);
+      const privatePart = (part) => privateCell(part, minimum);
       const hidden =
         owners.size < minimum ||
+        (Number.isFinite(population) && owners.size !== population) ||
         privatePart(basis) ||
         (subset && privatePart(basis.filter((e) => !subset.has(e))));
       return {
@@ -121,7 +127,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
     }
     function part(value, base, subset) {
       const set = new Set(subset);
-      if (privateCell(subset,minimum)) return point(null, base);
+      if (privateCell(subset, minimum)) return point(null, base);
       return point(value, base, set);
     }
     return {
@@ -130,6 +136,7 @@ export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {
       email_sent: point(sent.length, sent),
       email_received: point(received.length, received),
       email_after_hours: part(share(late.length, sent.length), sent, late),
+      email_after_hours_count: part(late.length, sent, late),
       email_response_minutes: point(median, matched),
       email_weekend: part(weekends.length, sent, weekends),
       email_external: part(

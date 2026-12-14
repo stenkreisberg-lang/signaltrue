@@ -133,7 +133,9 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     // A separate read-only view anchored to an already authorised issue.
     // Never reinterpret older reports using the current employee directory.
     const minimum=Math.max(10,Number(org.settings?.minTeamSize)||10);
-    if (!activity && currentPeriod && !preview && !req.query.format && publishable(report,minimum).privacyRestricted) {
+    const archiveRestricted = currentPeriod && !preview && !req.query.format &&
+      publishable(report,minimum).privacyRestricted === true;
+    if (!activity && archiveRestricted) {
       // A clearly marked fresh view, never write over the signed issue.
       activity=true;
     }
@@ -165,7 +167,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     return res.json({
       report: clientWorkPatternReport(report),
       ...(report.privacyRestricted ? { privacyRestricted:true } : {}),
-      ...(currentPeriod ? {activityAvailable:true,activity} : {}),
+      ...(currentPeriod ? {activityAvailable:true,activity,archiveRestricted} : {}),
       history: await listRollingBriefs(org),
       ...(supportPreview ? {
         supportPreview,
