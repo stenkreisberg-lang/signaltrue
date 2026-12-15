@@ -1,3 +1,4 @@
+import { teamOption } from '../services/reportPublication.js';
 import express from 'express';
 import Team from '../models/team.js';
 import { requireApiKey, requireCurrentUserRoles } from '../middleware/auth.js';
@@ -28,7 +29,7 @@ router.patch('/:teamId/drivers', requireCurrentUserRoles(['master_admin','admin'
     if (seasonalityFlags) update.seasonalityFlags = seasonalityFlags;
     const team = await Team.findOneAndUpdate(teamFilter(req, teamId), update, { returnDocument: 'after' });
     if (!team) return res.status(404).json({ message: 'Team not found' });
-    res.json({ message: 'Drivers updated', team });
+    res.json({ message: 'Drivers updated', team: teamOption(team) });
   } catch (err) {
     console.error('Update drivers error', err);
     res.status(500).json({ message: err.message });
@@ -43,8 +44,9 @@ const ANALYZE_WINDOW_MS = Number(process.env.ANALYZE_WINDOW_MS || 60_000); // 1 
 // GET /api/teams
 router.get('/', async (req, res) => {
   try {
-    const teams = await Team.find(teamFilter(req)).sort({ favorite: -1, updatedAt: -1 });
-    res.json(teams);
+    const teams = await Team.find(teamFilter(req)).select('_id name orgId isActive favorite').sort({ favorite: -1, updatedAt: -1 });
+    res.set('Cache-Control', 'private, no-store');
+    res.json(teams.map(teamOption));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

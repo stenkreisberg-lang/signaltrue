@@ -1,3 +1,4 @@
+import { reportIndex } from '../services/reportPublication.js';
 import express from 'express';
 import MonthlyReport from '../models/monthlyReport.js';
 import {
@@ -39,37 +40,10 @@ import { privacyGate, privacyGateOrg } from '../middleware/privacyGate.js';
 
 const router = express.Router();
 
-function sanitizeReportForPrivacy(value, req) {
-  const suppressedIds = req.suppressedTeamIds || new Set();
-  const suppressedNames = req.suppressedTeamNames || new Set();
-  const plainValue = value?.toObject ? value.toObject() : value;
-
-  if (
-    plainValue instanceof Date ||
-    Buffer.isBuffer(plainValue) ||
-    plainValue?._bsontype === 'ObjectId'
-  ) {
-    return plainValue;
-  }
-
-  if (Array.isArray(plainValue)) {
-    return plainValue
-      .filter((item) => {
-        const teamId = item?.teamId?._id || item?.teamId;
-        const teamName = item?.teamName;
-        return !suppressedIds.has(String(teamId || '')) && !suppressedNames.has(teamName);
-      })
-      .map((item) => sanitizeReportForPrivacy(item, req));
-  }
-
-  if (plainValue && typeof plainValue === 'object') {
-    return Object.fromEntries(
-      Object.entries(plainValue).map(([key, item]) => [key, sanitizeReportForPrivacy(item, req)])
-    );
-  }
-
-  return plainValue;
-}
+router.use(['/weekly', '/monthly'], (_req,res,next)=>{
+  res.set('Cache-Control','private, no-store');
+  next();
+});
 
 /**
  * WEEKLY REPORTS
@@ -98,7 +72,7 @@ router.get(
         });
       }
 
-      res.json(report);
+      res.json(reportIndex(report));
     } catch (error) {
       console.error('Error fetching latest weekly report:', error);
       res.status(500).json({
@@ -129,7 +103,7 @@ router.get(
       res.json({
         teamId,
         count: reports.length,
-        reports,
+        reports: reports.map(reportIndex),
       });
     } catch (error) {
       console.error('Error fetching weekly report history:', error);
@@ -166,7 +140,7 @@ router.post(
 
       res.json({
         message: 'Weekly report generated successfully',
-        report,
+        report: reportIndex(report),
       });
     } catch (error) {
       console.error('Error generating weekly report:', error);
@@ -197,13 +171,7 @@ router.post(
 
       res.json({
         message: 'Weekly reports generated for all teams',
-        summary: {
-          actionRequired: results.success,
-          noActionNeeded: results.noAction,
-          failed: results.failed,
-          total: results.success + results.noAction + results.failed,
-        },
-        reports: sanitizeReportForPrivacy(results.reports, req),
+        reports: (results.reports || []).map(reportIndex),
       });
     } catch (error) {
       console.error('Error generating weekly reports:', error);
@@ -243,7 +211,7 @@ router.get(
         });
       }
 
-      res.json(sanitizeReportForPrivacy(report, req));
+      res.json(reportIndex(report));
     } catch (error) {
       console.error('Error fetching latest monthly report:', error);
       res.status(500).json({
@@ -298,7 +266,7 @@ router.get(
       res.json({
         orgId,
         count: reports.length,
-        reports: sanitizeReportForPrivacy(reports, req),
+        reports: reports.map(reportIndex),
       });
     } catch (error) {
       console.error('Error fetching monthly report history:', error);
@@ -341,7 +309,7 @@ router.get(
       res.json({
         reportType: 'leadership_view',
         disclaimer: 'This view excludes individual-level details and tactical recommendations',
-        data: sanitizeReportForPrivacy(leadershipView, req),
+        data: reportIndex(leadershipView),
       });
     } catch (error) {
       console.error('Error fetching leadership view:', error);
@@ -378,15 +346,7 @@ router.post(
 
       res.json({
         message: 'Monthly report generated successfully',
-        summary: {
-          avgBDI: report.orgHealth.avgBDI,
-          trend: report.orgHealth.bdiTrend,
-          teamsAtRisk: report.orgHealth.teamsAtRisk,
-          persistentRisks: report.persistentRisks.length,
-          attritionMeasurement: 'unavailable',
-          trajectory: report.aiSummary.organizationalTrajectory,
-        },
-        report: sanitizeReportForPrivacy(report, req),
+        report: reportIndex(report),
       });
     } catch (error) {
       console.error('Error generating monthly report:', error);

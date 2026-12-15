@@ -34,6 +34,7 @@ test('tenant consent, expiry and reviewed exception fail closed', () => {
     purpose: 'process review',
     customerApproval: 'A',
     privacyApproval: 'B',
+    from: '2020-01-01',
     until: '2099-12-01',
     partition: 'teams',
     floor: 2,
@@ -41,6 +42,14 @@ test('tenant consent, expiry and reviewed exception fail closed', () => {
   const read = (o) => policy('a', JSON.stringify({ a: { ...cfg, ...o } }));
   expect(policy('b', JSON.stringify({ a: cfg }))).toBeNull();
   expect(read({ privacyApproval: null })).toBeNull();
+  expect(read({ privacyApproval: '   ' })).toBeNull();
+  expect(read({ customerApproval: true })).toBeNull();
+  expect(read({ from: undefined })).toBeNull();
+  expect(read({ from: '2099-01-01' })).toBeNull();
+  expect(read({ from: 'invalid' })).toBeNull();
+  expect(read({ reports: 'false' })).toBeNull();
+  expect(read({ mail: 'true' })).toBeNull();
+  expect(read({ smallGroupReview: ' ' }).floor).toBe(10);
   expect(read({ until: '2000-01-01' })).toBeNull();
   expect(read({}).floor).toBe(10);
   expect(read({ smallGroupReview: 'approval' }).floor).toBe(5);

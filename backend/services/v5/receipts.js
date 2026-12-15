@@ -3,7 +3,13 @@ import Organization, { ACTIVE_ORG_FILTER } from '../../models/organizationModel.
 import { policy } from './policy.js';
 import { fingerprint } from './metrics.js';
 export async function recordCollection(orgId, start, end, reads, sources) {
-  if (!reads || !policy(orgId)) return;
+  const config = policy(orgId);
+  if (
+    !reads ||
+    !config ||
+    !(+start >= Date.parse(config.from) && +start < +end && +end <= Date.parse(config.until))
+  )
+    return;
   try {
     const org = await Organization.findOne({ _id: orgId, ...ACTIVE_ORG_FILTER })
       .select('integrations.microsoft.tenantId')

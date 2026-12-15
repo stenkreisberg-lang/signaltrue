@@ -4,15 +4,22 @@ export function policy(orgId, env = process.env.WORK_DESIGN_V5) {
     const item = JSON.parse(env || '{}')[String(orgId)];
     if (
       !item ||
-      !item.customerApproval ||
-      !item.privacyApproval ||
-      !item.purpose ||
-      !(Date.parse(item.until) > Date.now()) ||
+      ![item.customerApproval, item.privacyApproval, item.purpose, item.from, item.until].every(
+        (value) => typeof value === 'string' && value.trim()
+      ) ||
+      !(Date.parse(item.from) <= Date.now() && Date.now() < Date.parse(item.until)) ||
+      ['reports', 'mail', 'validation', 'controlSample'].some(
+        (key) => item[key] !== undefined && typeof item[key] !== 'boolean'
+      ) ||
       !['organisation', 'teams'].includes(item.partition)
     )
       return null;
     const floor =
-      Number.isSafeInteger(item.floor) && item.smallGroupReview ? Math.max(5, item.floor) : 10;
+      Number.isSafeInteger(item.floor) &&
+      typeof item.smallGroupReview === 'string' &&
+      item.smallGroupReview.trim()
+        ? Math.max(5, item.floor)
+        : 10;
     for (const [key, min, max] of [
       ['gap', 0, 30],
       ['block', 15, 480],

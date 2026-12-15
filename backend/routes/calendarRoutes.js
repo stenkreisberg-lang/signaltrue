@@ -29,15 +29,9 @@ router.post('/calendar/refresh/:id', authenticateToken, requireHROrAdmin, async 
     if (!accessibleTeam && !(req.user.role === 'master_admin' && req.user.isMasterAdmin === true)) {
       return res.status(404).json({ message: 'Team not found' });
     }
-    const team = await refreshTeamCalendar(req.params.id);
-    res.json({
-      message: 'Calendar data refreshed successfully',
-      team: {
-        name: team.name,
-        bdi: team.bdi,
-        calendarSignals: team.calendarSignals,
-      },
-    });
+    await refreshTeamCalendar(req.params.id);
+    res.set('Cache-Control','private, no-store');
+    res.json({ message: 'Calendar data refreshed successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
