@@ -823,7 +823,7 @@ export default function IntegrationDashboard({
   );
 }
 
-function MicrosoftDiagnosticsPanel({ diagnostics, onRefresh, locale }) {
+export function MicrosoftDiagnosticsPanel({ diagnostics, onRefresh, locale }) {
   const t = adminTranslator(locale);
   const format = locale === 'et' ? 'et-EE' : 'en-GB';
   const sources = Object.values(diagnostics.sources || {});
@@ -868,6 +868,25 @@ function MicrosoftDiagnosticsPanel({ diagnostics, onRefresh, locale }) {
                 {t(String(source.status).replace(/_/g, ' '))}
               </span>
             </div>
+            {source.teamsPoll && (
+              <div className="mt-3 rounded-control bg-slate-50 p-3 text-caption text-slate-900">
+                <strong>{t('Latest collection attempt')}</strong>
+                <div>{date(source.lastAttemptedSync)}</div>
+                {['chat', 'channels'].map((key) => (
+                  <div
+                    key={key}
+                    className={
+                      source.teamsPoll[key] === 'complete'
+                        ? 'mt-1'
+                        : 'mt-1 font-bold text-amber-900'
+                    }
+                  >
+                    {t(key === 'chat' ? 'Chat reads' : 'Channel reads')} ·{' '}
+                    {t(source.teamsPoll[key])}
+                  </div>
+                ))}
+              </div>
+            )}
             <dl className="mt-4 grid grid-cols-2 gap-3 text-caption">
               <DiagnosticStat
                 label={t('Last successful sync')}
@@ -893,6 +912,22 @@ function MicrosoftDiagnosticsPanel({ diagnostics, onRefresh, locale }) {
                   value={`${number(source.teamsRead)} / ${number(source.teamsSkipped)}`}
                 />
               )}
+              {source.teamsPoll && (
+                <>
+                  <DiagnosticStat
+                    label={t('Chat accounts read / attempted')}
+                    value={
+                      source.teamsPoll.chatAttempted > 0
+                        ? `${number(source.teamsPoll.chatRead)} / ${number(source.teamsPoll.chatAttempted)}`
+                        : t('Unavailable')
+                    }
+                  />
+                  <DiagnosticStat
+                    label={t('Channel directory failures')}
+                    value={number(source.teamsPoll.channelMetadataFailures)}
+                  />
+                </>
+              )}
               {source.source === 'outlook' && (
                 <DiagnosticStat
                   label={t('Mailboxes unavailable / failed')}
@@ -913,7 +948,7 @@ function MicrosoftDiagnosticsPanel({ diagnostics, onRefresh, locale }) {
             <p className="mt-4 border-l-4 border-teal-600 pl-3 text-caption leading-5 text-slate-700">
               <strong>{t('Next action:')}</strong> {t(source.nextAction)}
             </p>
-            {source.lastSyncMessage && (
+            {source.lastSyncMessage && !source.teamsPoll && (
               <p className="mt-2 text-caption text-slate-500">
                 {t('Latest sync note:')}
                 {source.lastSyncMessage}

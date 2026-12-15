@@ -32,6 +32,11 @@ export function deriveSourceMeasurementStatus(source = {}, diagnostic = null, no
     return { state: 'unmapped', label: 'Connected, no mapped employees', verified: false,
       reason: 'Employee-to-source identity mapping is incomplete.' };
   }
+  if (diagnostic?.teamsPoll &&
+      (diagnostic.teamsPoll.channels !== 'complete' || diagnostic.teamsPoll.chat !== 'complete')) {
+    return { state: 'coverage_unverified', label: 'Incomplete Teams coverage', verified: false,
+      reason: 'Review the latest chat and channel reads separately. Do not infer inactivity from missing reads.' };
+  }
   const successfulSync = diagnostic?.lastSuccessfulSync || source.lastSync || null;
   if (!successfulSync || !Number.isFinite(new Date(successfulSync).getTime())) {
     return { state: 'awaiting_sync', label: 'Awaiting verified sync', verified: false,
