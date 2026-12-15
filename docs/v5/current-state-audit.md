@@ -54,3 +54,11 @@ Inspect aggregate failure categories in the Teams connection and Frankfurt appli
 | Processing window | Customer and privacy approvals, purpose and effective dates are mandatory. The collection receipt must be wholly within the approved window. Optional feature flags require booleans. |
 
 Check the standalone monthly email and quarterly retirement guard separately. A safe index response does not establish safety of every archived document. This change cannot recall messages that have already been delivered.
+
+## Programme register and work network, 15 December 2026
+
+A second review of the route mounts found a direct Energy Index consumer outside both reporting routers. GET /api/programs returned the full historical impact record. Creation and closure computed the arithmetic mean of team energy indices, substituting 50 for missing or zero observations. Closing the programme exposed the difference as ROI. It neither measured financial return nor established whether the programme caused a change. The closing query could also include team references outside the organisation.
+
+The register retains its dates, descriptive fields and current local team links. It checks active HR or administrator membership on every operation. Foreign, inactive and malformed selections cannot be added. Closing a programme sets its end date without querying team scores. The response omits old scores and impact claims. No historical document or scheduled report is migrated. The network methodology and response explanation now use the same contributor floor as the calculation.
+
+Tests cover stale roles, organisation reassignment, inactive accounts, old records with foreign references, rejected team selections, response projections and persistence of archived values. These are isolated fixtures. A production write is unnecessary for this check.

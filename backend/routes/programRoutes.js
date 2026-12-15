@@ -1,78 +1,98 @@
 import express from 'express';
-import { authenticateToken } from '../middleware/auth.js';
+import { authenticateToken, requireCurrentUserRoles } from '../middleware/auth.js';
 import ProgramImpact from '../models/programImpact.js';
 import Team from '../models/team.js';
 
 const router = express.Router();
+const fields = '_id name description startDate endDate teams';
+const validId = (value) => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
 
-// GET /api/programs - List all programs
-router.get('/programs', authenticateToken, async (req, res) => {
+// Programmes are an organisation-level register. Never calculate an impact
+// from default team values or return old scores, including on create/close.
+const access = [
+  authenticateToken,
+  requireCurrentUserRoles(['hr_admin', 'admin', 'master_admin']),
+  (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!req.user.orgId) return res.status(403).json({ message: 'Organisation required' });
+    return next();
+  },
+];
+
+function publicRecord({ _id, name, description, startDate, endDate, teams }) {
+  return { _id, name, description, startDate, endDate, teams };
+}
+
+function teamNames(orgId) {
+  return { path: 'teams', select: '_id name', match: { orgId, isActive: true } };
+}
+
+router.get('/programs', ...access, async (req, res, next) => {
   try {
-    const orgId = req.user?.orgId;
-    if (!orgId) return res.status(400).json({ message: 'Missing orgId' });
-    const programs = await ProgramImpact.find({ orgId })
+    const { orgId } = req.user;
+    const records = await ProgramImpact.find({ orgId })
+      .select(fields)
       .sort({ startDate: -1 })
-      .populate('teams', 'name');
-    res.json(programs);
-  } catch (e) {
-    res.status(500).json({ message: e.message });
+      .populate(teamNames(orgId))
+      .lean();
+    res.json(records.map(publicRecord));
+  } catch (error) {
+    next(error);
   }
 });
 
-// POST /api/programs - Create a new program
-router.post('/programs', authenticateToken, async (req, res) => {
+router.post('/programs', ...access, async (req, res, next) => {
   try {
-    const orgId = req.user?.orgId;
-    if (!orgId) return res.status(400).json({ message: 'Missing orgId' });
-    const { name, description, startDate, endDate, teams } = req.body;
-    if (!name || !startDate)
-      return res.status(400).json({ message: 'Name and startDate required' });
-    // Compute baseline Energy Index for selected teams
-    const teamDocs = teams?.length ? await Team.find({ _id: { $in: teams }, orgId }) : [];
-    const baselineEnergyIndex = teamDocs.length
-      ? teamDocs.reduce((sum, t) => sum + (t.energyIndex || 50), 0) / teamDocs.length
-      : null;
-    const program = await ProgramImpact.create({
+    const { orgId } = req.user;
+    const { name, description, startDate, endDate, teams = [] } = req.body || {};
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      !startDate ||
+      (description != null && typeof description !== 'string') ||
+      !Array.isArray(teams) ||
+      !teams.every(validId)
+    ) {
+      return res.status(400).json({ message: 'Invalid programme details' });
+    }
+    const ids = [...new Set(teams.map((id) => id.toLowerCase()))];
+    if (ids.length) {
+      const count = await Team.countDocuments({ _id: { $in: ids }, orgId, isActive: true });
+      if (count !== ids.length) return res.status(400).json({ message: 'Invalid team selection' });
+    }
+    const row = await ProgramImpact.create({
       orgId,
-      name,
+      name: name.trim(),
       description,
-      startDate: new Date(startDate),
-      endDate: endDate ? new Date(endDate) : null,
-      teams,
-      baselineEnergyIndex,
+      startDate,
+      endDate,
+      teams: ids,
     });
-    res.json(program);
-  } catch (e) {
-    res.status(500).json({ message: e.message });
+    res.json(publicRecord(row));
+  } catch (error) {
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: 'Invalid programme details' });
+    }
+    next(error);
   }
 });
 
-// PUT /api/programs/:id/close - Close program and compute impact
-router.put('/programs/:id/close', authenticateToken, async (req, res) => {
+router.put('/programs/:id/close', ...access, async (req, res, next) => {
   try {
-    const orgId = req.user?.orgId;
-    if (!orgId) return res.status(400).json({ message: 'Missing orgId' });
-    const program = await ProgramImpact.findOne({ _id: req.params.id, orgId });
-    if (!program) return res.status(404).json({ message: 'Program not found' });
-    program.endDate = new Date();
-    // Compute post Energy Index
-    const teamDocs = program.teams?.length ? await Team.find({ _id: { $in: program.teams } }) : [];
-    const postEnergyIndex = teamDocs.length
-      ? teamDocs.reduce((sum, t) => sum + (t.energyIndex || 50), 0) / teamDocs.length
-      : null;
-    program.postEnergyIndex = postEnergyIndex;
-    program.energyDelta =
-      postEnergyIndex != null && program.baselineEnergyIndex != null
-        ? postEnergyIndex - program.baselineEnergyIndex
-        : null;
-    program.roi =
-      program.energyDelta != null
-        ? `Energy Index ${program.energyDelta > 0 ? '↑' : '↓'} ${Math.abs(Math.round(program.energyDelta))} points`
-        : 'Insufficient data';
-    await program.save();
-    res.json(program);
-  } catch (e) {
-    res.status(500).json({ message: e.message });
+    const { orgId } = req.user;
+    if (!validId(req.params.id)) return res.status(404).json({ message: 'Program not found' });
+    const row = await ProgramImpact.findOneAndUpdate(
+      { _id: req.params.id, orgId },
+      { $set: { endDate: new Date() } },
+      { new: true }
+    )
+      .select(fields)
+      .populate(teamNames(orgId))
+      .lean();
+    if (!row) return res.status(404).json({ message: 'Program not found' });
+    res.json(publicRecord(row));
+  } catch (error) {
+    next(error);
   }
 });
 
