@@ -83,6 +83,17 @@ const estonian = {
   'Latest event received': 'Viimane saabunud sündmus',
 
   'Mapped people': 'Seotud töötajaid',
+  'Latest collection attempt': 'Viimane andmepäring',
+  'Chat reads': 'Vestluste päringud',
+  'Channel reads': 'Kanalite päringud',
+  'Chat accounts read / attempted': 'Vestlused, loetud kontosid / kontrollitud kontosid',
+  'Channel directory failures': 'Kanalite loendi päringu tõrkeid',
+  'Incomplete Teams coverage': 'Teamsi andmed on puudulikud',
+  'Review the latest chat and channel reads separately. Do not infer inactivity from missing reads.':
+    'Kontrolli vestluste ja kanalite päringuid eraldi. Puuduvad andmed ei tähenda, et sõnumeid ei saadetud.',
+  complete: 'kõik päringud õnnestusid',
+  partial: 'osa andmeid puudub',
+  unverified: 'katvus kinnitamata',
   'Teams read / skipped': 'Loetud / vahele jäetud tiime',
   'Mailboxes unavailable / failed': 'Ligipääsuta postkaste / kontrollitõrkeid',
   'Missing or blocked:': 'Puudub või takistab:',

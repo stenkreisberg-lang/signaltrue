@@ -1,3 +1,4 @@
+import { countTeamsFailure, teamsMessageMetadata, teamsPollEvidence } from './teamsCoverage.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { recordCollection } from './v5/receipts.js';
 import { policy } from './v5/policy.js';
@@ -24,7 +25,7 @@ import { MICROSOFT_TEAMS_APPLICATION_ROLES } from '../config/microsoftPermission
 export async function fetchGraphCollection(
   initialUrl,
   accessToken,
-  { maxPages = 100, maxRetries = 2, baseRetryDelayMs = 500, maxRetryDelayMs = 30_000 } = {}
+  { maxPages = 100, maxRetries = 2, baseRetryDelayMs = 500, maxRetryDelayMs = 30_000, project } = {}
 ) {
   const items = [];
   let nextUrl = initialUrl;
@@ -74,7 +75,8 @@ export async function fetchGraphCollection(
       throw error;
     }
     const data = await response.json();
-    items.push(...(data.value || []));
+    if (project && !Array.isArray(data.value)) throw new Error('Invalid Microsoft collection');
+    items.push(...(project ? data.value.map(project) : data.value || []));
     nextUrl = data['@odata.nextLink'] || null;
     pages++;
   }
@@ -569,6 +571,10 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
     const failedSources = Object.entries(this.lastFetchSummary?.sources || {})
       .filter(([, summary]) => summary?.attempted && !summary.success)
       .map(([source, summary]) => `${source}: ${summary.errorMessage || 'sync failed'}`);
+    const teams = this.lastFetchSummary?.sources?.teams;
+    if (teams?.success && teamsPollEvidence(teams.coverage).partial) {
+      failedSources.push('Teams coverage is partial. Check chat and channel reads separately.');
+    }
     const syncStatus = success ? (failedSources.length > 0 ? 'partial' : 'ok') : 'error';
     const syncError =
       failure?.message || (failedSources.length > 0 ? failedSources.join(' ') : null);
@@ -662,8 +668,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
         }),
       ]);
       // 'mappedUsers' means observed message authors, NOT Graph permission coverage.
-      // Teams chat, meeting chat, calls and presence are not covered by this
-      // channel-message-only adapter.
+      // Membership, channel and chat reads have separate coverage evidence.
       const mappedUserCount = mappedUsers.length;
       const hasMappedHistory = mappedUserCount > 0;
       const fetchFailure = fetchSummary.success
@@ -718,7 +723,11 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
             ? 'organization-wide Microsoft calendar metadata'
             : 'calendar metadata only',
       };
-      if (fetchSummary.success) setPayload['sync.lastSuccessfulSyncAt'] = now;
+      if (sourceKey === 'teams' && fetchSummary.success && teamsPollEvidence(fetchSummary.coverage).partial) {
+        setPayload['sync.lastSyncStatus'] = 'partial';
+      } else if (fetchSummary.success) {
+        setPayload['sync.lastSuccessfulSyncAt'] = now;
+      }
       if (sourceKey === 'outlook' && fetchSummary.coverage) {
         setPayload['coverage.availableUsers'] = fetchSummary.coverage.availableUsers;
         setPayload['coverage.unavailableUsers'] = fetchSummary.coverage.unavailableUsers;
@@ -931,7 +940,16 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       chatReadGranted: appRoles.includes('Chat.Read.All'),
       membershipReadGranted: appRoles.includes('User.Read.All'),
     }));
-    const tenantMessages = await this.fetchTenantWideTeamsMessages(appToken, since, until, orgId);
+    let tenantMessages = [];
+    let channelError;
+    try {
+      tenantMessages = await this.fetchTenantWideTeamsMessages(appToken, since, until, orgId);
+    } catch (error) {
+      // Only a completed channel attempt may fall back to independently
+      // authorised chat reads. Unexpected errors still fail closed.
+      if (!this.pendingTeamsCoverage || !appRoles.includes('Chat.Read.All')) throw error;
+      channelError = error;
+    }
     // Chat coverage is an independent, explicitly consented source. Do not
     // silently treat channel-author coverage as all Teams communication.
     let chatMessages = [];
@@ -960,7 +978,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
               'https://graph.microsoft.com/v1.0/users/' +
               encodeURIComponent(userId) +
               '/chats/getAllMessages?$top=50&$filter=' + filter;
-            const messages = await fetchGraphCollection(url, appToken);
+            const messages = await fetchGraphCollection(url, appToken, { project: teamsMessageMetadata });
             completedReads.getStore()?.teams.push(user._id);
             return { success: true, messages };
           } catch (error) {
@@ -994,6 +1012,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
             ' users checked; ' + successfulReads + ' succeeded, ' + failedReads + ' failed'
         );
       }
+      if (channelError && !successfulReads) throw channelError;
       chatMessages = [...distinct.values()];
       if (this.pendingTeamsCoverage) {
         Object.assign(this.pendingTeamsCoverage, {
@@ -1042,7 +1061,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
         );
         completedReads.getStore()?.members.push(user._id);
         membershipReads++;
-        for (const team of joinedTeams) teamById.set(team.id, team);
+        for (const { id } of joinedTeams) teamById.set(id, { id });
       } catch (error) {
         lastMembershipError = error;
         if (error.status === 403) membershipAccessDenied++;
@@ -1056,6 +1075,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
     let failedTeamReads = 0;
     let channelMetadataFailures = 0;
     let lastTeamReadError = null;
+    const channelFailures = {};
     const filter = encodeURIComponent(
       `lastModifiedDateTime gt ${since.toISOString()} and lastModifiedDateTime lt ${until.toISOString()}`
     );
@@ -1064,37 +1084,38 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       let channelById = new Map();
       try {
         const channels = await fetchGraphCollection(
-          `https://graph.microsoft.com/v1.0/teams/${encodeURIComponent(team.id)}/allChannels?$select=id,displayName,membershipType`,
+          `https://graph.microsoft.com/v1.0/teams/${encodeURIComponent(team.id)}/allChannels?$select=id,membershipType`,
           appToken
         );
         channelById = new Map(channels.map((channel) => [channel.id, channel]));
-      } catch {
+      } catch (error) {
+        countTeamsFailure(channelFailures, 'metadata', error);
         channelMetadataFailures++;
       }
 
       try {
         const messages = await fetchGraphCollection(
           `https://graph.microsoft.com/v1.0/teams/${encodeURIComponent(team.id)}/channels/getAllMessages?$top=50&$filter=${filter}`,
-          appToken
+          appToken,
+          { project: teamsMessageMetadata }
         );
         successfulTeamReads++;
         for (const message of messages) {
           if (message.messageType !== 'message') continue;
           const created = new Date(message.createdDateTime);
-          if (created < since || created > until) continue;
+          if (!(created >= since && created < until) || !message.id) continue;
           const channelId = message.channelIdentity?.channelId || null;
           const channel = channelById.get(channelId);
           allMessages.push({
             ...message,
             teamId: message.channelIdentity?.teamId || team.id,
-            teamName: team.displayName,
             channelId,
-            channelName: channel?.displayName,
             channelType: channel?.membershipType === 'standard' ? 'public' : 'private',
             eventSource: 'teams',
           });
         }
       } catch (error) {
+        countTeamsFailure(channelFailures, 'messages', error);
         failedTeamReads++;
         lastTeamReadError = error;
       }
@@ -1114,9 +1135,13 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
         other: membershipOtherFailures,
         channelMetadata: channelMetadataFailures,
         teamMessages: failedTeamReads,
+        ...channelFailures,
       },
     };
 
+    if (failedTeamReads || channelMetadataFailures) {
+      console.warn('[Microsoft][AppOnly] Incomplete Teams channel reads', JSON.stringify(channelFailures));
+    }
     if (membershipReads === 0) {
       throw (
         lastMembershipError || new Error('No mapped user could be checked for Teams membership.')
@@ -1338,13 +1363,13 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
               replyToIdHash: hashMetadata(orgId, event.replyToId),
               isReply: Boolean(event.replyToId),
               mentionedUserHashes: mentionedIds.map((id) => hashMetadata(orgId, id)),
-              reactionCount: event.reactions?.length || 0,
+              reactionCount: event.reactionCount ?? event.reactions?.length ?? 0,
               // Do not access or process Teams message bodies.
               isDeleted: Boolean(event.deletedDateTime),
               isBot: Boolean(event.from?.application || event.from?.device),
               automated: Boolean(event.messageType && event.messageType !== 'message'),
               messageType: event.messageType,
-              hasAttachment: (event.attachments?.length || 0) > 0,
+              hasAttachment: event.hasAttachment ?? ((event.attachments?.length || 0) > 0),
             },
             raw: { id: event.id },
           };

@@ -1,3 +1,4 @@
+import { teamsPollEvidence } from '../services/teamsCoverage.js';
 import express from 'express';
 import Organization from '../models/organizationModel.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -235,6 +236,11 @@ async function buildMicrosoftDiagnostics(orgId, microsoft, connections, microsof
         const state = microsoftState?.sources?.[name] || {};
         const coverage = connection?.coverage || {};
         const sync = connection?.sync || {};
+        const current = sync.lastSyncStatus !== 'failed' && connection?.status !== 'error'
+          && sync.lastSyncAt && coverage.lastCoverageUpdatedAt
+          && +new Date(coverage.lastCoverageUpdatedAt) >= +new Date(sync.lastSyncAt);
+        const poll = name === 'teams' ? teamsPollEvidence(current ? coverage : {}) : null;
+        const incomplete = poll && (poll.channels !== 'complete' || poll.chat !== 'complete');
         const fetched = sync.lastSyncEventsCount ?? null;
         const mappedUsers = Number(coverage.mappedUsers ?? coverage.syncedUsers ?? 0);
         const totalUsers = Number(coverage.totalUsers ?? coverage.attemptedUsers ?? 0);
@@ -265,6 +271,8 @@ async function buildMicrosoftDiagnostics(orgId, microsoft, connections, microsof
         else if (connection?.status === 'error' || sync.lastSyncStatus === 'failed')
           nextAction =
             'Open the source error, correct the Graph or mailbox issue, then rerun verification.';
+        else if (incomplete)
+          nextAction = 'Review the latest chat and channel reads separately. Do not infer inactivity from missing reads.';
         else if (!latestEventReceived)
           nextAction = 'Run a manual sync and confirm that the source produces metadata events.';
         else if (totalUsers > 0 && mappedUsers === 0)
@@ -278,8 +286,10 @@ async function buildMicrosoftDiagnostics(orgId, microsoft, connections, microsof
             status: state.status || connection?.status || 'disconnected',
             connectionStatus: connection?.status || 'disconnected',
             lastAttemptedSync: sync.lastSyncAt || null,
-            lastSuccessfulSync: sync.lastSuccessfulSyncAt || null,
-            lastSyncStatus: sync.lastSyncStatus || null,
+            lastSuccessfulSync: poll?.partial && sync.lastSyncStatus === 'success'
+              ? null : sync.lastSuccessfulSyncAt || null,
+            lastSyncStatus: poll?.partial && sync.lastSyncStatus === 'success' ? 'partial' : sync.lastSyncStatus || null,
+            ...(poll ? { teamsPoll: poll } : {}),
             lastSyncMessage: sync.lastSyncMessage || connection?.statusMessage || null,
             latestEventReceived,
             fetched,
@@ -293,9 +303,9 @@ async function buildMicrosoftDiagnostics(orgId, microsoft, connections, microsof
             availableUsers: coverage.availableUsers ?? null,
             unavailableUsers: coverage.unavailableUsers ?? null,
             failedUsers: coverage.failedUsers ?? null,
-            teamsDiscovered: coverage.teamsDiscovered ?? null,
-            teamsRead: coverage.teamsRead ?? null,
-            teamsSkipped: coverage.teamsSkipped ?? null,
+            teamsDiscovered: current && coverage.teamsDiscovered > 0 ? coverage.teamsDiscovered ?? null : null,
+            teamsRead: current && coverage.teamsDiscovered > 0 ? coverage.teamsRead ?? null : null,
+            teamsSkipped: current && coverage.teamsDiscovered > 0 ? coverage.teamsSkipped ?? null : null,
             requiredPermissions: state.requiredRoles || [],
             grantedPermissions: grantedRoles,
             missingPermissions,
