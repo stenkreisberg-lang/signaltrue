@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { occupied } from './v5/metrics.js';
 import { privateCell } from './v5/policy.js';
 import { readMailSeries } from './outlookMailEvidence.js';
@@ -88,7 +89,26 @@ export async function rollingBriefOrg(orgId) {
     .lean();
 }
 
-export function buildRollingWorkPatternSeries({
+// Both consumers drain the same calculation. Only a complete result may be
+// published. The request path yields so that the server can service other I/O.
+export function buildRollingWorkPatternSeries(input) {
+  const calculation = rollingSeries(input);
+  let step = calculation.next();
+  while (!step.done) step = calculation.next();
+  return step.value;
+}
+
+export async function buildRollingWorkPatternSeriesAsync(input) {
+  const calculation = rollingSeries(input);
+  let step = calculation.next();
+  while (!step.done) {
+    await nextTurn();
+    step = calculation.next();
+  }
+  return step.value;
+}
+
+function* rollingSeries({
   weeks,
   events,
   memberIds,
@@ -108,7 +128,8 @@ export function buildRollingWorkPatternSeries({
     return !privatePart(part) && !privatePart(all.filter((e) => !subset.has(e)));
   };
   const dedup = new Set();
-  const samples = weeks.map(({ start, end }) => {
+  const samples = [];
+  for (const { start, end } of weeks) {
     const rows = eligible.filter((e) => +e.timestamp >= +start && +e.timestamp < +end);
     const { meetings, exclusion } = filterCalendarEvents(rows.filter(isMeeting));
     const messages = rows.filter((e) => {
@@ -120,7 +141,19 @@ export function buildRollingWorkPatternSeries({
       dedup.add(key);
       return true;
     });
-    const outside = messages.filter((e) => isOutsideWorkingHours(e.timestamp, schedule));
+    // The existing schedule classifier uses minute precision. Key by absolute
+    // UTC minute so repeated local hours on a DST boundary remain distinct.
+    // The cache belongs to one scope and week and holds no identifiers.
+    const outside = [];
+    const lateByMinute = new Map();
+    for (const [index, event] of messages.entries()) {
+      if (index && index % 512 === 0) yield;
+      const minute = Math.floor(+new Date(event.timestamp) / 60000);
+      if (!lateByMinute.has(minute)) {
+        lateByMinute.set(minute, isOutsideWorkingHours(event.timestamp, schedule));
+      }
+      if (lateByMinute.get(minute)) outside.push(event);
+    }
     const teams = messages.filter((e) => e.source === 'microsoft-teams');
     const chat = teams.filter((e) => e.metadata?.eventSource === 'teams-chat');
     const channel = teams.filter((e) => e.metadata?.eventSource === 'teams');
@@ -173,7 +206,7 @@ export function buildRollingWorkPatternSeries({
     const otherActors = contributorIds(meetings.filter((e) => e.metadata?.isRecurring !== true));
     const showBreakdown =
       calendar && recurringActors.length >= minimum && otherActors.length >= minimum && safePartition(meetings, meetings.filter(e=>e.metadata?.isRecurring));
-    return {
+    samples.push({
       start,
       end,
       meeting_hours: sample(
@@ -223,8 +256,9 @@ export function buildRollingWorkPatternSeries({
           }
         : null,
       exclusion,
-    };
-  });
+    });
+    yield;
+  }
 
   const last = samples.at(-1);
   const before = samples.at(-2);
@@ -463,8 +497,8 @@ async function generatePayload(org, reference, audit = false) {
     people.map((p) => p._id)
   );
   let calendarExclusions;
-  const aggregate = (kind, members) => {
-    const { internalCalendarExclusions, ...series } = buildRollingWorkPatternSeries({
+  const aggregate = async (kind, members) => {
+    const { internalCalendarExclusions, ...series } = await buildRollingWorkPatternSeriesAsync({
       weeks,
       events,
       memberIds: new Set(members),
@@ -486,12 +520,12 @@ async function generatePayload(org, reference, audit = false) {
   }
   // Do not publish a leadership group next to a company total if the remaining
   // group cannot meet the floor. No identifiers leave the aggregation.
-  const groups = [aggregate('organisation', allIds)];
+  const groups = [await aggregate('organisation', allIds)];
   const email = await mail(allIds);
   groups[0].metrics.push(...email);
   if (managerIds.size >= minimum && allIds.length - managerIds.size >= minimum) {
-    const leadership = aggregate('managers', [...managerIds]);
-    const remainder = aggregate(
+    const leadership = await aggregate('managers', [...managerIds]);
+    const remainder = await aggregate(
       'remainder',
       allIds.filter((personId) => !managerIds.has(personId))
     );
