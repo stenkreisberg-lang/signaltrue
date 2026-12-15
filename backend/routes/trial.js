@@ -1,5 +1,6 @@
-import { leadershipWorkPatterns } from '../services/leadershipWorkPatterns.js';
-import WeeklyBriefSnapshot from '../models/weeklyBriefSnapshot.js';
+import { completedReportingWeek } from '../utils/reportingPeriods.js';
+import { executiveActivity, reportIndex } from '../services/reportPublication.js';
+import { rollingBriefOrg, previewRollingBrief } from '../services/workPatternBrief28.js';
 /**
  * Trial Management Routes
  *
@@ -19,11 +20,8 @@ import WeeklyBriefSnapshot from '../models/weeklyBriefSnapshot.js';
 import express from 'express';
 import Organization from '../models/organizationModel.js';
 import MonthlyReport from '../models/monthlyReport.js';
-import CeoSummary from '../models/ceoSummary.js';
-import Signal from '../models/signal.js';
 import Intervention from '../models/intervention.js';
 import { authenticateToken, requireHROrAdmin, requireCurrentUserRoles } from '../middleware/auth.js';
-import { buildShareUrl, generateCeoSummaryForOrg } from '../services/ceoSummaryService.js';
 
 const router = express.Router();
 
@@ -226,7 +224,7 @@ router.get('/status', authenticateToken, async (req, res) => {
 /**
  * GET /api/trial/executive-summary/:orgId
  * Get executive summary data for CEO view
- * Returns current status, top risks, and recommended actions
+ * Returns protected organisation activity and the shared action review queue
  */
 router.get('/executive-summary/:orgId', authenticateToken, requireCurrentUserRoles(['admin','hr_admin','master_admin','executive']), async (req, res) => {
   try {
@@ -238,67 +236,27 @@ router.get('/executive-summary/:orgId', authenticateToken, requireCurrentUserRol
       return res.status(403).json({ error: 'Access denied' });
     }
 
-    const organization = await Organization.findById(orgId).select('name settings.timezone settings.reportLanguage lifecycleStatus').lean();
-    if (!organization || organization.lifecycleStatus === 'retired') {
+    const organization = await Organization.findById(orgId).select('name settings.timezone settings.reportLanguage lifecycleStatus isActive').lean();
+    if (!organization || organization.isActive === false || organization.lifecycleStatus === 'retired') {
       return res.status(404).json({ error: 'Organization not found' });
     }
 
-    const [signals, interventions,snapshot] = await Promise.all([
-      Signal.find({ orgId, status: { $in: ['Open', 'Acknowledged', 'In Progress'] } })
-        .populate({path:'teamId',select:'name',match:{orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}})
-        .sort({ severity: -1, lastUpdated: -1 })
-        .limit(100)
-        .lean(),
+    const timezone = organization.settings?.timezone || 'UTC';
+    const locale = organization.settings?.reportLanguage || (timezone==='Europe/Tallinn'?'et':'en');
+    const now = new Date();
+    const [org, interventions] = await Promise.all([
+      rollingBriefOrg(orgId),
       Intervention.find({ orgId, privateToManager:{$ne:true},source:{$ne:'manager_coaching'} })
-        .populate({path:'teamId',select:'name',match:{orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}})
-        .sort({ createdAt: -1 })
-        .limit(100)
-        .lean(),
-      WeeklyBriefSnapshot.findOne({orgId}).sort({periodEnd:-1}).select('reportMode periodStart periodEnd payload.metrics payload.dataQuality.sourceToSnapshotParity.status').lean(),
+        .select('status recheckDate outcomeDelta.computedAt outcomeDelta.improved consultation.status')
+        .sort({ createdAt: -1 }).limit(100).lean(),
     ]);
-    const timezone=organization.settings?.timezone || 'UTC';
-    const workPatterns=leadershipWorkPatterns(snapshot,timezone);
-    const locale=organization.settings?.reportLanguage || (timezone==='Europe/Tallinn'?'et':'en');
-
-    // Low-confidence observations are hypotheses, not qualified executive priorities.
-    const unqualifiedSignals = signals.filter((signal) => !['High', 'Medium'].includes(signal.confidence));
-    const qualifiedSignals = signals.filter((signal) => ['High', 'Medium'].includes(signal.confidence));
-    const severityRank = { Critical: 3, Risk: 2, Informational: 1 };
-    qualifiedSignals.sort(
-      (a, b) =>
-        (severityRank[b.severity] || 0) - (severityRank[a.severity] || 0) ||
-        new Date(b.lastUpdated || b.createdAt) - new Date(a.lastUpdated || a.createdAt)
-    );
-
-    const criticalSignals = qualifiedSignals.filter((signal) => signal.severity === 'Critical');
-    const reviewSignals = qualifiedSignals.filter((signal) => signal.severity === 'Risk');
-    const currentStatus =
-      criticalSignals.length > 0
-        ? 'Action required'
-        : reviewSignals.length > 0
-          ? 'Review'
-          : 'No qualified priority';
-
-    const topRisks = qualifiedSignals.slice(0, 5).map((signal) => ({
-      id: signal._id,
-      title: signal.title,
-      teamName: signal.teamId?.name || 'Team',
-      severity: signal.severity,
-      confidence: signal.confidence,
-      currentValue: signal.deviation?.currentValue,
-      baselineValue: signal.deviation?.baselineValue,
-      deltaPercent: signal.deviation?.deltaPercent,
-      sustainedDays: signal.deviation?.sustainedDays,
-      evidenceStatement:
-        signal.consequence?.statement ||
-        'A qualified team-level pattern requires consultation before a cause is assigned.',
-    }));
+    const current = org && await previewRollingBrief(org, completedReportingWeek(now, timezone).periodEnd);
+    const workPatterns = executiveActivity(current, org?.settings, now);
 
     const activeControls = interventions.filter((item) =>
       ['planned', 'active', 'pending-recheck'].includes(item.status)
     );
     const completedControls = interventions.filter((item) => item.status === 'completed');
-    const now = new Date();
     const overdueControls = activeControls.filter(
       (item) => item.recheckDate && new Date(item.recheckDate) <= now
     );
@@ -309,52 +267,8 @@ router.get('/executive-summary/:orgId', authenticateToken, requireCurrentUserRol
       (item) => item.consultation?.status === 'completed'
     );
 
-    const recentSignalCount = qualifiedSignals.filter((s) => {
-      const age = Date.now() - new Date(s.createdAt).getTime();
-      return age < 7 * 24 * 60 * 60 * 1000;
-    }).length;
-    const olderSignalCount = qualifiedSignals.filter((s) => {
-      const age = Date.now() - new Date(s.createdAt).getTime();
-      return age >= 7 * 24 * 60 * 60 * 1000 && age < 14 * 24 * 60 * 60 * 1000;
-    }).length;
-    const trendDirection = recentSignalCount === olderSignalCount ? 'unchanged count' :
-      recentSignalCount > olderSignalCount ? 'more newly recorded signals' : 'fewer newly recorded signals';
-
-    const decisionPrompts = [];
-    if (overdueControls.length > 0) {
-      decisionPrompts.push({
-        title: 'Complete overdue control reviews',
-        decision: `${overdueControls.length} control review${overdueControls.length === 1 ? ' is' : 's are'} due. Confirm evidence, worker feedback and the next decision.`,
-      });
-    }
-    if (criticalSignals.length > 0) {
-      decisionPrompts.push({
-        title: 'Remove barriers for priority teams',
-        decision: `${criticalSignals.length} critical team-level pattern${criticalSignals.length === 1 ? ' requires' : 's require'} a named operational owner and worker consultation.`,
-      });
-    }
-    if (qualifiedSignals.length > 0 && activeControls.length === 0) {
-      decisionPrompts.push({
-        title: 'Require a documented control decision',
-        decision:
-          'Qualified evidence is visible, but no active control is recorded. Ask Health & Safety to verify context and record the decision.',
-      });
-    }
-
     res.json({
-      currentStatus, locale, timezone, workPatterns,
-      topRisks:req.user.role==='executive'?[]:topRisks,
-      trendDirection, recentSignalCount, olderSignalCount,
-      decisionPrompts,
-      evidenceSummary: {
-        unqualifiedObservations: unqualifiedSignals.length,
-        openQualifiedSignals: qualifiedSignals.length,
-        criticalSignals: criticalSignals.length,
-        teamsRequiringReview: new Set(
-          qualifiedSignals.map((signal) => String(signal.teamId?._id || signal.teamId))
-        ).size,
-        highConfidenceSignals: qualifiedSignals.filter((signal) => signal.confidence === 'High').length,
-      },
+      locale, timezone, workPatterns,
       controlSummary: {
         active: activeControls.length,
         due: overdueControls.length,
@@ -440,6 +354,7 @@ router.get('/monthly-report', authenticateToken, requireHROrAdmin, async (req, r
 
     // Find the most recent monthly report
     const report = await MonthlyReport.findOne({ orgId: req.user.orgId })
+      .select('_id periodStart periodEnd generatedAt createdAt emailSentAt')
       .sort({ periodEnd: -1 })
       .lean();
 
@@ -460,52 +375,9 @@ router.get('/monthly-report', authenticateToken, requireHROrAdmin, async (req, r
       });
     }
 
+    res.set('Cache-Control','private, no-store');
     res.json({
-      report: {
-        id: report._id,
-        periodStart: report.periodStart,
-        periodEnd: report.periodEnd,
-
-        // Executive summary
-        summary: {
-          title: 'Monthly Workload & Coordination Summary',
-          subtitle: 'Based on observed behavioral patterns. No surveys. No content analysis.',
-          generatedAt: report.createdAt,
-        },
-
-        // Key workload patterns
-        patterns: report.orgHealth || {
-          avgBDI: null,
-          bdiTrend: 'unavailable',
-          teamsAtRisk: 0,
-        },
-
-        // Trend direction
-        trend: {
-          direction: report.orgHealth?.bdiTrend || 'unavailable',
-          label:
-            report.orgHealth?.bdiTrend === 'improving'
-              ? 'Improving'
-              : report.orgHealth?.bdiTrend === 'deteriorating'
-                ? 'Worsening'
-                : report.orgHealth?.bdiTrend === 'stable' ? 'Stable' : 'Insufficient evidence',
-        },
-
-        // Areas of concern (no recommendations yet - that requires payment)
-        concernAreas: (report.persistentRisks || []).map((risk) => ({
-          type: risk.riskType,
-          affectedTeams: risk.affectedTeams?.length || 0,
-          severity: risk.classification,
-        })),
-
-        // Note about locked content
-        lockedContent: {
-          message: 'What to do next',
-          note: 'Recommendations and action plans require an active subscription.',
-          ctaText: 'Choose a Plan',
-          ctaLink: '/pricing',
-        },
-      },
+      report: { ...reportIndex(report), id: report._id },
       isFirstReport: true,
       isFree: true,
     });
@@ -515,147 +387,17 @@ router.get('/monthly-report', authenticateToken, requireHROrAdmin, async (req, r
   }
 });
 
-/**
- * POST /api/trial/generate-ceo-summary
- * Generate CEO executive summary from monthly report
- */
-router.post('/generate-ceo-summary', authenticateToken, requireCurrentUserRoles(['admin','master_admin','hr_admin']), async (req, res) => {
-  try {
-    const organization = await Organization.findById(req.user.orgId);
-
-    if (!organization) {
-      return res.status(404).json({ error: 'Organization not found' });
-    }
-
-    const result = await generateCeoSummaryForOrg(req.user.orgId, {
-      generatedBy: req.user.userId,
-    });
-
-    if (!result) {
-      return res.status(404).json({
-        error: 'No monthly report available',
-        message: 'Generate your monthly report first before creating the CEO summary.',
-      });
-    }
-
-    const { summary } = result;
-
-    res.json({
-      success: true,
-      summary: {
-        id: summary._id,
-        shareToken: summary.shareToken,
-        shareUrl: buildShareUrl(summary.shareToken),
-        periodStart: summary.periodStart,
-        periodEnd: summary.periodEnd,
-        generatedAt: summary.generatedAt,
-        observations: summary.observations,
-        significance: summary.significance,
-        riskDirection: summary.riskDirection,
-        privacyStatement: summary.privacyStatement,
-        footer: summary.footer,
-      },
-    });
-  } catch (error) {
-    console.error('[Trial] Generate CEO summary error:', error);
-    res.status(500).json({ error: 'Failed to generate CEO summary' });
-  }
+// Old anonymous links must never be treated as proof of organisation access.
+// Make every token indistinguishable and never look up or mutate stored issues.
+router.get('/ceo-summary/:token', (_req,res) => {
+  res.set('Cache-Control', 'private, no-store');
+  return res.status(410).json({available:false, requiresSignIn:true, path:'/app/executive-summary'});
 });
-
-/**
- * GET /api/trial/ceo-summary/:token
- * Get CEO summary by share token (public, no auth required)
- */
-router.get('/ceo-summary/:token', async (req, res) => {
-  try {
-    const { token } = req.params;
-
-    const summary = await CeoSummary.findOne({
-      shareToken: token,
-      shareTokenExpiry: { $gt: new Date() },
-    }).populate('orgId', 'name');
-
-    if (!summary) {
-      return res.status(404).json({
-        error: 'Summary not found or expired',
-        message: 'This executive summary link may have expired or is invalid.',
-      });
-    }
-
-    // Increment view count
-    summary.viewCount += 1;
-    summary.lastViewedAt = new Date();
-    await summary.save();
-
-    res.json({
-      summary: {
-        id: summary._id,
-        organizationName: summary.orgId?.name || 'Organization',
-        periodStart: summary.periodStart,
-        periodEnd: summary.periodEnd,
-        generatedAt: summary.generatedAt,
-
-        // Section 1: What we observed
-        observations: summary.observations,
-
-        // Section 2: Why this matters
-        significance: summary.significance,
-
-        // Section 3: Direction of risk
-        riskDirection: summary.riskDirection,
-
-        // Section 4: Privacy statement
-        privacyStatement: summary.privacyStatement,
-
-        // Footer
-        footer: summary.footer,
-      },
-    });
-  } catch (error) {
-    console.error('[Trial] Get CEO summary error:', error);
-    res.status(500).json({ error: 'Failed to get CEO summary' });
-  }
-});
-
-/**
- * POST /api/trial/share-ceo-summary
- * Track CEO summary sharing
- */
-router.post('/share-ceo-summary', authenticateToken, async (req, res) => {
-  try {
-    const { summaryId, recipientEmail } = req.body;
-
-    const summary = await CeoSummary.findOne({
-      _id: summaryId,
-      orgId: req.user.orgId,
-    });
-
-    if (!summary) {
-      return res.status(404).json({ error: 'Summary not found' });
-    }
-
-    // Add to shared list
-    summary.sharedWith.push({
-      email: recipientEmail,
-      sharedAt: new Date(),
-    });
-    await summary.save();
-
-    // Mark milestone
-    await Organization.findByIdAndUpdate(req.user.orgId, {
-      $set: { 'trial.ceoSummaryShared': new Date() },
-    });
-
-    res.json({
-      success: true,
-      shareUrl: `${process.env.FRONTEND_URL || 'https://signaltrue.ai'}/ceo-summary/${summary.shareToken}`,
-      message: 'Summary ready to share with leadership',
-    });
-  } catch (error) {
-    console.error('[Trial] Share CEO summary error:', error);
-    res.status(500).json({ error: 'Failed to share CEO summary' });
-  }
-});
+router.post(['/generate-ceo-summary','/share-ceo-summary'], authenticateToken,
+  requireCurrentUserRoles(['admin','master_admin','hr_admin']), (_req,res) => {
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({requiresSignIn:true, shareUrl:'/app/executive-summary'});
+  });
 
 /**
  * GET /api/trial/paywall-status

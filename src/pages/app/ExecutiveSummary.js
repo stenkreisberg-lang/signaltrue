@@ -14,14 +14,35 @@ const labels = {
     'Vaba kalendriaega kalendrikasutaja kohta',
   ],
   after_hours: ['After-hours message share', 'Tööväliste sõnumite osakaal'],
-  messages: ['Observed messages', 'Mõõdetud sõnumeid'],
-};
-const riskLabels = {
-  Critical: 'Kriitiline',
-  Risk: 'Vajab kontrolli',
-  Informational: 'Teadmiseks',
-  High: 'kõrge',
-  Medium: 'keskmine',
+  teams_sent: ['Observed Teams messages sent', 'Teamsis saadetud sõnumid'],
+  teams_after_hours: [
+    'Teams messages sent outside working hours',
+    'Töövälisel ajal Teamsis saadetud sõnumid',
+  ],
+  recurring_hours: [
+    'Recurring meeting hours per calendar contributor',
+    'Korduvate koosolekute tunnid kalendrikasutaja kohta',
+  ],
+  back_to_back: [
+    'Meeting transitions within five minutes',
+    'Kuni viieminutilise vahega koosolekud',
+  ],
+  email_sent: ['Outlook emails sent', 'Outlookis saadetud kirjad'],
+  email_received: ['Outlook emails received', 'Outlookis saabunud kirjad'],
+  email_after_hours: [
+    'Share of emails sent outside hours',
+    'Töövälisel ajal saadetud kirjade osakaal',
+  ],
+  email_weekend: ['Emails sent on weekends', 'Nädalavahetusel saadetud kirjad'],
+  email_response_minutes: [
+    'Median time to a first direct reply within seven days',
+    'Esimese otsese vastuse mediaanaeg seitsme päeva jooksul',
+  ],
+  email_external: [
+    'Share of sent mail with external recipients',
+    'Välisaadressile saadetud kirjade osakaal',
+  ],
+  email_after_hours_count: ['Emails sent outside hours', 'Töövälisel ajal saadetud kirjad'],
 };
 
 export default function ExecutiveSummary() {
@@ -60,11 +81,13 @@ export default function ExecutiveSummary() {
   const share = async () => {
     setSharing(true);
     try {
-      const r = await api.post('/trial/generate-ceo-summary');
-      await navigator.clipboard.writeText(
-        window.location.origin + '/ceo-summary/' + r.data.shareToken
+      await navigator.clipboard.writeText(window.location.origin + '/app/executive-summary');
+      setShareStatus(
+        t(
+          'Link copied. Recipients need an authorised account.',
+          'Link on kopeeritud. Avamiseks on vaja ligipääsuõigust.'
+        )
       );
-      setShareStatus(t('Executive link copied.', 'Juhtkonna kokkuvõtte link on kopeeritud.'));
     } catch {
       setShareStatus(t('Could not copy a share link.', 'Lingi kopeerimine ebaõnnestus.'));
     } finally {
@@ -80,20 +103,25 @@ export default function ExecutiveSummary() {
           'Assign an owner to the overdue reviews and agree a decision date.',
           'Määrake tähtaja ületanud järelkontrollidele vastutaja ja leppige kokku otsustamise aeg.'
         )
-      : summary?.evidenceSummary?.criticalSignals > 0
+      : work?.state !== 'observed'
         ? t(
-            'Ask the responsible teams to check the highest-priority observations.',
-            'Paluge vastutavatel tiimidel kõige olulisemad tähelepanekud üle kontrollida.'
+            'Check source coverage before drawing conclusions. Ask the team what changed this week.',
+            'Enne järelduste tegemist kontrollige andmete katvust. Küsige tiimilt, mis sel nädalal muutus.'
           )
-        : work?.metrics?.find((m) => m.key === 'focus_time')?.delta < 0
+        : work?.metrics?.find((m) => m.key === 'teams_after_hours')?.delta > 0
           ? t(
-              'Calendar availability fell. Ask teams whether meeting placement explains the reduction.',
-              'Vaba kalendriaega jäi vähem. Uurige tiimidelt, kas muutust selgitab koosolekute paigutus.'
+              'More Teams messages were sent outside working hours. Ask which requests needed a same-day reply. Agree when replies can wait and review in a week.',
+              'Töövälisel ajal saadeti Teamsis rohkem sõnumeid. Uurige, mis vajas vastust samal päeval. Leppige kokku, millal vastus võib oodata, ja vaadake olukord nädala pärast üle.'
             )
-          : t(
-              'Check the measured changes with the teams before choosing a new action.',
-              'Enne uue tegevuse valimist arutage mõõdetud muutusi tiimidega.'
-            );
+          : work?.metrics?.find((m) => m.key === 'focus_time')?.delta < 0
+            ? t(
+                'Calendar availability fell. Ask teams whether meeting placement explains the reduction.',
+                'Vaba kalendriaega jäi vähem. Uurige tiimidelt, kas muutust selgitab koosolekute paigutus.'
+              )
+            : t(
+                'Check the measured changes with the teams before choosing a new action.',
+                'Enne uue tegevuse valimist arutage mõõdetud muutusi tiimidega.'
+              );
   return (
     <AppShell user={user} locale={summary?.locale} section={title}>
       <PageHeader
@@ -121,9 +149,10 @@ export default function ExecutiveSummary() {
               <h2>{t('What needs a leadership decision?', 'Mis vajab juhtkonna otsust?')}</h2>
               <p className="mt-2 text-lg">{decision}</p>
               <p className="app-muted">
-                {t('Newly recorded signals this week', 'Sel nädalal lisandunud signaale')}:{' '}
-                {fmt(summary.recentSignalCount)} · {t('previous week', 'eelmisel nädalal')}:{' '}
-                {fmt(summary.olderSignalCount)}.
+                {t(
+                  'Check the context with the team. Calendar gaps show availability. Messages do not tell us when a reply was expected.',
+                  'Arutage olukorda tiimiga. Kalendri vahed näitavad vaba aega ning sõnumitest ei selgu, millal vastust oodati.'
+                )}
               </p>
             </section>
             <section className="app-panel mb-5">
@@ -148,7 +177,13 @@ export default function ExecutiveSummary() {
                         <p className="text-2xl font-bold">
                           {fmt(m.current)}
                           {m.current !== null &&
-                            (m.unit === 'hours' ? ' h' : m.unit === '%' ? '%' : '')}
+                            (m.unit === 'hours'
+                              ? ' h'
+                              : m.unit === '%'
+                                ? '%'
+                                : m.unit === 'min'
+                                  ? ' min'
+                                  : '')}
                         </p>
                         <p className="app-muted">
                           {m.delta == null
@@ -161,21 +196,18 @@ export default function ExecutiveSummary() {
                                 ? t(' percentage points', ' protsendipunkti')
                                 : m.unit === 'hours'
                                   ? ' h'
-                                  : '')}
+                                  : m.unit === 'min'
+                                    ? ' min'
+                                    : '')}
                         </p>
                       </div>
                     ))}
                   </div>
                   <p className="mt-3">
-                    {work.reconciled
-                      ? t(
-                          'Source checks passed for this reporting period.',
-                          'Perioodi algandmete kontroll on läbitud.'
-                        )
-                      : t(
-                          'Source-to-report reconciliation is unconfirmed for this period.',
-                          'Selle perioodi algandmete ja aruande vastavus on kinnitamata.'
-                        )}
+                    {t(
+                      'Calculated for the last completed week using currently available records. A missing value can reflect limited coverage or privacy protection.',
+                      'Viimase lõppenud nädala näitajad põhinevad praegu olemasolevatel andmetel. Väärtus võib puududa andmete vähesuse või privaatsusnõuete tõttu.'
+                    )}
                   </p>
                 </>
               ) : (
@@ -194,7 +226,11 @@ export default function ExecutiveSummary() {
                   ['Active', 'Pooleli', controls?.active],
                   ['Overdue', 'Üle tähtaja', controls?.due],
                   ['Completed', 'Lõpetatud', controls?.completed],
-                  ['Measured improvement', 'Mõõdetud paranemine', controls?.improved],
+                  [
+                    'Changes in the intended direction',
+                    'Soovitud suunas liikunud näitajad',
+                    controls?.improved,
+                  ],
                 ].map(([en, ee, value]) => (
                   <div key={en}>
                     <dt>{t(en, ee)}</dt>
@@ -214,37 +250,15 @@ export default function ExecutiveSummary() {
                 </Link>
               )}
             </section>
-            {!!summary.topRisks?.length && (
-              <section className="app-panel mb-5">
-                <h2>
-                  {t('Team observations for review', 'Kontrollimist vajavad tiimide tähelepanekud')}
-                </h2>
-                {summary.topRisks.map((r) => (
-                  <article className="mt-3 border-t pt-3" key={r.id}>
-                    <h3 className="font-semibold">{r.title}</h3>
-                    <p>
-                      {r.teamName} · {et ? riskLabels[r.severity] || r.severity : r.severity}
-                    </p>
-                    <p>
-                      {t('Current', 'Praegu')}: {fmt(r.currentValue)} · {t('Baseline', 'Lähtetase')}
-                      : {fmt(r.baselineValue)}
-                    </p>
-                  </article>
-                ))}
-              </section>
-            )}
-            {summary.evidenceSummary?.unqualifiedObservations > 0 && (
-              <p>
-                {t(
-                  'Observations awaiting stronger evidence',
-                  'Lisatõendeid vajavaid tähelepanekuid'
-                )}
-                : {fmt(summary.evidenceSummary.unqualifiedObservations)}
-              </p>
-            )}
+            <p className="app-muted mb-4">
+              {t(
+                'Only the latest 100 shared action records are included. Private manager notes are excluded.',
+                'Ülevaade hõlmab kuni 100 viimast jagatud tegevust. Juhi isiklikke märkmeid ei kuvata.'
+              )}
+            </p>
             {user?.role !== 'executive' && (
               <button onClick={share} disabled={sharing} className="app-secondary-button">
-                {t('Copy executive share link', 'Kopeeri juhtkonna kokkuvõtte link')}
+                {t('Copy sign-in link for leadership', 'Kopeeri juhtkonna kokkuvõtte link')}
               </button>
             )}
             {shareStatus && <p role="status">{shareStatus}</p>}

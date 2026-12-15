@@ -45,6 +45,7 @@ test('legacy publication is closed for all roles before invoking any downstream 
     'insights/team/example',
     'insights/team/example/history',
     'engagement-strain/team/example',
+    'teams/example/energy-expanded',
     'signals/org/example/families',
     'signals/team/example/families',
     'loop-closing/health-delta/example/pdf',

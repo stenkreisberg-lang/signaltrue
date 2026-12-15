@@ -4,6 +4,7 @@
 // account management, integration callbacks or authenticated internal jobs.
 const retired = [
   '/api/bdi',
+  '/api/teams/:teamId/energy-expanded',
   '/api/indices',
   '/api/capacity/team',
   '/api/manager-overload',

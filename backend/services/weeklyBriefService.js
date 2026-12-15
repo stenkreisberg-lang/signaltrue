@@ -2578,30 +2578,24 @@ export async function generateWeeklyBrief(orgId) {
   }
   html += `</div>`;
 
-  // Leadership summary. The person reading this brief has to justify the
-  // programme upwards, so surface the sponsor-ready summary they can forward
-  // rather than leaving it somewhere they would have to know to look.
+  // Forwarding a link must never grant access to the report.
   const currentCeoSummary = await CeoSummary.findOne({
     orgId,
-    shareToken: { $exists: true, $ne: null },
-    shareTokenExpiry: { $gt: new Date() },
+    periodEnd: { $exists: true },
   })
+    .select('_id')
     .sort({ periodEnd: -1 })
     .lean();
 
   if (currentCeoSummary) {
-    const period = new Date(currentCeoSummary.periodEnd).toLocaleDateString('en-GB', {
-      month: 'long',
-      year: 'numeric',
-    });
-    const shareUrl = `${process.env.FRONTEND_URL || 'https://signaltrue.ai'}/ceo-summary/${currentCeoSummary.shareToken}`;
+    const shareUrl = appBase + '/app/executive-summary';
     html += `<div style="${S.card}">`;
     html += `<h3 style="${S.h3}">For your leadership team</h3>`;
-    html += `<p style="${S.p}">The ${period} executive summary is ready to share — what moved, what it means, and which way risk is heading, without team-level detail.</p>`;
+    html += `<p style="${S.p}">Review current work patterns and decisions due for follow-up.</p>`;
     html += `<div style="text-align:center; margin-top:14px;">`;
     html += `<a href="${shareUrl}" style="display:inline-block;background:#ffffff;color:#0f172a;border:1px solid #0f172a;padding:10px 26px;border-radius:8px;font-weight:700;font-size:14px;text-decoration:none;">Open the executive summary</a>`;
     html += `</div>`;
-    html += `<p style="${S.pSmall} text-align:center; margin-top:8px;">This link can be forwarded and works without a SignalTrue login.</p>`;
+    html += `<p style="${S.pSmall} text-align:center; margin-top:8px;">Sign in with an authorised leadership or HR account.</p>`;
     html += `</div>`;
   }
 
