@@ -39,7 +39,6 @@ const WeeklyBriefEntry = lazy(() => import('./pages/app/WorkPatternBrief28'));
 const ManagerReportingAdmin = lazy(() => import('./pages/app/ManagerReportingAdmin'));
 const ManagerInvitation = lazy(() => import('./pages/app/ManagerInvitation'));
 const ManagerTeamDashboard = lazy(() => import('./pages/app/ManagerTeamDashboard'));
-const Insights = lazy(() => import('./pages/app/Insights'));
 const Signals = lazy(() => import('./pages/app/Signals'));
 const ActiveMonitoring = lazy(() => import('./pages/app/ActiveMonitoring'));
 const Actions = lazy(() => import('./pages/app/Actions'));
@@ -61,7 +60,6 @@ const Contact = lazy(() => import('./pages/Contact'));
 const DriftDiagnostic = lazy(() => import('./pages/DriftDiagnostic'));
 const DriftReport = lazy(() => import('./pages/DriftReport'));
 const EhrsSummit2026 = lazy(() => import('./pages/EhrsSummit2026'));
-const EngagementStrainTeamDetail = lazy(() => import('./pages/app/EngagementStrainTeamDetail'));
 const ChatWidget = lazy(() => import('./components/ChatWidget'));
 const SeoLanding = lazy(() => import('./pages/SeoLanding'));
 const SampleReport = lazy(() => import('./pages/SampleReport'));
@@ -238,8 +236,8 @@ const App = () => (
                 />
                 <Route path="/app/manager" element={withAuthentication(<ManagerTeamDashboard />)} />
                 <Route path="/app/manager/invite" element={<ManagerInvitation />} />
-                <Route path="/app/insights" element={withHrAccess(<Insights />)} />
-                <Route path="/app/insights/:teamId" element={withHrAccess(<Insights />)} />
+                <Route path="/app/insights" element={withHrAccess(<WorkDesign />)} />
+                <Route path="/app/insights/:teamId" element={withHrAccess(<WorkDesign />)} />
                 <Route path="/app/signals" element={withHrAccess(<Signals />)} />
                 <Route path="/app/signals/:signalId" element={withHrAccess(<Signals />)} />
                 <Route path="/app/active-monitoring" element={withHrAccess(<ActiveMonitoring />)} />
@@ -369,13 +367,10 @@ const App = () => (
                 <Route path="/drift-diagnostic" element={<DriftDiagnostic />} />
                 <Route path="/drift-report/:sessionId" element={<DriftReport />} />
                 <Route path="/ehrs-summit-2026" element={<EhrsSummit2026 />} />
-                <Route
-                  path="/app/engagement-strain"
-                  element={withAuthentication(<EngagementStrainTeamDetail />)}
-                />
+                <Route path="/app/engagement-strain" element={withAuthentication(<WorkDesign />)} />
                 <Route
                   path="/app/engagement-strain/:teamId"
-                  element={withAuthentication(<EngagementStrainTeamDetail />)}
+                  element={withAuthentication(<WorkDesign />)}
                 />
                 <Route path="*" element={<NotFound />} />
               </Routes>

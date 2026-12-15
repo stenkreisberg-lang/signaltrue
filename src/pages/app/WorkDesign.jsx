@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import api from '../../utils/api';
 import { vocabulary, menus } from './reviewLabels';
 import './workDesign.css';
@@ -318,6 +319,7 @@ function Card(props) {
   );
 }
 export default function WorkDesign({ demo = false, staff = false }) {
+  const { teamId } = useParams();
   const [data, setData] = useState(null),
     [error, setError] = useState(false),
     [lang, setLang] = useState(
@@ -351,7 +353,11 @@ export default function WorkDesign({ demo = false, staff = false }) {
   useEffect(() => {
     load();
   }, [load]);
-  const groups = data?.groups || [],
+  // A bookmarked team must never silently show another team or an organisation total.
+  // The backend has already enforced tenant, role and membership boundaries.
+  const groups = (data?.groups || []).filter(
+      (g) => !teamId || (g.id !== 'organisation' && g.id === teamId)
+    ),
     all = groups.flatMap((g) => g.cards);
   const navigation = {
     overview: t('Overview', 'Ülevaade'),
@@ -410,14 +416,35 @@ export default function WorkDesign({ demo = false, staff = false }) {
               ? t('Changes and results', 'Muudatused ja tulemused')
               : t('Work design review', 'Töökorralduse ülevaade')}
       </h1>
-      {error ? (
-        <p role="alert">
-          {t(
-            'This review is unavailable for this account or organisation.',
-            'Sellel kontol või organisatsioonil pole ülevaatele ligipääsu.'
-          )}{' '}
-          <a href={'/work-design-example?lang=' + lang}>{t('View an example', 'Vaata näidist')}</a>
-        </p>
+      {error || (teamId && data && !groups.length) ? (
+        <section>
+          <p role="alert">
+            {t(
+              'This review is unavailable for this account or organisation.',
+              'Sellel kontol või organisatsioonil pole ülevaatele ligipääsu.'
+            )}{' '}
+            <a href={'/work-design-example?lang=' + lang}>
+              {t('View an example', 'Vaata näidist')}
+            </a>
+          </p>
+          {!staff && !demo && (
+            <>
+              <h2>
+                {t(
+                  'What to ask at the next team meeting',
+                  'Mida järgmisel tiimikoosolekul küsida?'
+                )}
+              </h2>
+              <p>
+                {t(
+                  'Which requests could wait until the next workday? Agree on one change and ask in a week whether it helped.',
+                  'Millised sõnumid võiksid oodata järgmise tööpäevani? Leppige kokku üks muudatus ja küsige nädala pärast, kas sellest oli abi.'
+                )}
+              </p>
+              <a href="/app/overview">{t('Return to the overview', 'Tagasi ülevaatesse')}</a>
+            </>
+          )}
+        </section>
       ) : !data ? (
         <p role="status">{t('Loading…', 'Laadin…')}</p>
       ) : staff ? (

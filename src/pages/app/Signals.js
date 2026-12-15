@@ -2,67 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import SignalCard from '../../components/SignalCard';
 import { Card, Badge, Button, EmptyState, Spinner, Modal } from '../../components/UIComponents';
-import DriftFamilyCard from '../../components/drift/DriftFamilyCard';
-import DriftConfidencePanel from '../../components/drift/DriftConfidencePanel';
-import useDriftFamilies from '../../hooks/useDriftFamilies';
-import { buildFamilyGaps, topGapSummary } from '../../utils/driftGap';
 import AppShell from '../../components/app/AppShell';
 import api from '../../utils/api';
 import { getAuthenticatedContext } from '../../utils/authContext';
-
-function getOrgHealthState(families) {
-  if (!families?.length) return null;
-  const maxScore = Math.max(...families.map((f) => f.score));
-  if (maxScore >= 70)
-    return {
-      label: 'Critical drift detected',
-      color: 'bg-red-500',
-      textColor: 'text-red-100',
-      ring: 'ring-red-500/40',
-    };
-  if (maxScore >= 50)
-    return {
-      label: 'Elevated drift',
-      color: 'bg-orange-500',
-      textColor: 'text-orange-100',
-      ring: 'ring-orange-400/40',
-    };
-  if (maxScore >= 30)
-    return {
-      label: 'Moderate drift',
-      color: 'bg-amber-400',
-      textColor: 'text-amber-900',
-      ring: 'ring-amber-400/40',
-    };
-  return {
-    label: 'Low drift',
-    color: 'bg-emerald-500',
-    textColor: 'text-emerald-100',
-    ring: 'ring-emerald-500/40',
-  };
-}
-
-const buildPrioritySummary = (families, scopeLabel, gapLine) => {
-  if (!families?.length) return null;
-
-  const sorted = [...families].sort((a, b) => b.score - a.score);
-  const topFamily = sorted[0];
-  const runnerUp = sorted[1];
-  const topSignalTitle = topFamily.topSignals?.[0]?.title;
-
-  return {
-    familyName: topFamily.familyName,
-    score: topFamily.score,
-    summary: `${scopeLabel} is showing the strongest drift in ${topFamily.familyName.toLowerCase()}.`,
-    detail: topSignalTitle || topFamily.description,
-    recommendation: topFamily.actionPrompt,
-    comparison: runnerUp
-      ? `${runnerUp.familyName} is the next area to watch (${runnerUp.score}).`
-      : null,
-    gapLine: gapLine || null,
-    shareText: `${scopeLabel}: ${topFamily.shareMessage || topFamily.description} Current score: ${topFamily.score}. Recommended focus: ${topFamily.actionPrompt}`,
-  };
-};
 
 /**
  * Signals Page - List and manage all signals
@@ -77,38 +19,21 @@ const Signals = () => {
   const [setup, setSetup] = useState(null);
   const [selectedSignal, setSelectedSignal] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
-  const [familyScope, setFamilyScope] = useState('org');
   // Which recommendation is being logged, and the result of the last attempt.
   const [loggingActionIndex, setLoggingActionIndex] = useState(null);
   const [loggedActionIndexes, setLoggedActionIndexes] = useState([]);
   const [logActionError, setLogActionError] = useState(null);
   const [user, setUser] = useState(null);
-  const [orgId, setOrgId] = useState(null);
-  const [teamId, setTeamId] = useState(null);
   const severityFilter = searchParams.get('severity');
   const statusFilter = searchParams.get('status');
   const familyFilter = searchParams.get('family');
   const [lastUpdated, setLastUpdated] = useState(null);
-  const {
-    families,
-    coverage,
-    loading: familiesLoading,
-  } = useDriftFamilies(orgId, { enabled: !!orgId, teamId: familyScope === 'team' ? teamId : null });
-  const { families: orgBaseline } = useDriftFamilies(orgId, {
-    enabled: !!orgId && familyScope === 'team',
-  });
-  const familyGaps = familyScope === 'team' ? buildFamilyGaps(families, orgBaseline) : new Map();
-  const gapLine = familyScope === 'team' ? topGapSummary(familyGaps) : null;
-  const scopeLabel = familyScope === 'team' ? 'My team' : 'Organization';
-  const prioritySummary = buildPrioritySummary(families, scopeLabel, gapLine);
 
   useEffect(() => {
     const fetchSignals = async () => {
       try {
         const context = await getAuthenticatedContext();
         setUser(context.user);
-        setOrgId(context.orgId);
-        setTeamId(context.teamId);
         if (!context.orgId) throw new Error('No organization is associated with this account.');
 
         let url = `/signals/org/${context.orgId}`;
@@ -209,18 +134,6 @@ const Signals = () => {
     return `Updated ${hours}h ago`;
   };
 
-  const insightsReady = Boolean(setup?.readiness?.reportingReady) && !inCalibration;
-
-  const handleCopySummary = async () => {
-    if (!prioritySummary?.shareText || !navigator?.clipboard) return;
-
-    try {
-      await navigator.clipboard.writeText(prioritySummary.shareText);
-    } catch (err) {
-      console.error('Failed to copy signals summary:', err);
-    }
-  };
-
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -235,21 +148,12 @@ const Signals = () => {
         <div className="mb-8">
           <div className="flex items-center gap-4 mb-2">
             <h1 className="text-section font-bold text-slate-900">Work Signals</h1>
-            {(() => {
-              if (!insightsReady) return null;
-              const health = getOrgHealthState(families);
-              if (!health) return null;
-              return (
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-caption font-semibold ring-2 ${health.color} ${health.textColor} ${health.ring}`}
-                >
-                  {health.label}
-                </span>
-              );
-            })()}
           </div>
           <p className="text-slate-600">
-            Structural drift in how work happens. Open any family card for details.
+            Review observations with the team before deciding what they mean.{' '}
+            <Link to="/app/latest-brief" className="underline">
+              See the weekly measures
+            </Link>
           </p>
           {formatLastUpdated() && (
             <p className="text-[11px] text-slate-500 mt-1">{formatLastUpdated()}</p>
@@ -268,7 +172,7 @@ const Signals = () => {
             </div>
           )}
           {displayPolicy?.hiddenLowConfidenceCount > 0 && (
-            <p className="text-caption text-amber-300/80 mt-1">
+            <p className="text-caption text-amber-800 mt-1">
               {displayPolicy.hiddenLowConfidenceCount} low-confidence signal
               {displayPolicy.hiddenLowConfidenceCount === 1 ? '' : 's'} hidden until data quality
               improves.
@@ -279,133 +183,6 @@ const Signals = () => {
           <div className="mb-6 rounded-control border border-amber-200 bg-amber-50 px-4 py-3 text-caption text-amber-800">
             Signal data is temporarily unavailable. Please retry after checking your data
             connections.
-          </div>
-        )}
-
-        {insightsReady && familiesLoading && (
-          <div className="mb-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {[1, 2, 3, 4].map((key) => (
-              <div
-                key={key}
-                className="h-44 rounded-container border border-slate-200 bg-white animate-pulse"
-              />
-            ))}
-          </div>
-        )}
-
-        {insightsReady && teamId && (
-          <div className="mb-4 flex items-center gap-3">
-            <span className="text-caption text-slate-600">Compare scope:</span>
-            <Button
-              variant={familyScope === 'org' ? 'primary' : 'ghost'}
-              size="small"
-              onClick={() => setFamilyScope('org')}
-            >
-              Organization
-            </Button>
-            <Button
-              variant={familyScope === 'team' ? 'primary' : 'ghost'}
-              size="small"
-              onClick={() => setFamilyScope('team')}
-            >
-              My Team
-            </Button>
-          </div>
-        )}
-
-        {insightsReady && families.length > 0 && (
-          <div className="mb-6 space-y-6">
-            {prioritySummary && (
-              <Card className="border-teal-200 bg-teal-50/60">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="space-y-2">
-                    <div className="text-caption font-semibold uppercase tracking-wide text-teal-700">
-                      Top priority this week
-                    </div>
-                    <div className="text-lead font-semibold text-slate-900">
-                      {prioritySummary.familyName}
-                    </div>
-                    <div className="text-slate-700">{prioritySummary.summary}</div>
-                    <div className="text-caption text-slate-600">{prioritySummary.detail}</div>
-                    <div className="text-caption text-teal-700">
-                      {prioritySummary.recommendation}
-                    </div>
-                    {prioritySummary.gapLine && (
-                      <div className="text-caption font-medium text-indigo-300">
-                        {prioritySummary.gapLine}
-                      </div>
-                    )}
-                    {prioritySummary.comparison && (
-                      <div className="text-caption text-slate-500">
-                        {prioritySummary.comparison}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button variant="secondary" size="small" onClick={handleCopySummary}>
-                      Copy summary
-                    </Button>
-                    <Link to="/app/executive-summary">
-                      <Button variant="ghost" size="small">
-                        Open executive view
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            <div>
-              <h2 className="text-lead font-semibold text-slate-900 mb-4">
-                Structural drift summary
-              </h2>
-
-              {!familiesLoading && families.length === 0 && !inCalibration && (
-                <Card className="mb-6 border-slate-200 bg-white">
-                  <div className="space-y-2">
-                    <div className="text-slate-900 font-semibold">
-                      Structural drift summary not ready yet
-                    </div>
-                    <div className="text-caption text-slate-600">
-                      We need enough visible, confidence-qualified signals before showing
-                      family-level drift. This usually improves as baselines mature and coverage
-                      increases.
-                    </div>
-                    <div className="text-caption text-slate-500">
-                      Tip: keep integrations connected and revisit after more team activity is
-                      captured.
-                    </div>
-                  </div>
-                </Card>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                {families.map((family) => (
-                  <DriftFamilyCard
-                    key={family.familyName}
-                    familyName={family.familyName}
-                    score={family.score}
-                    description={family.description}
-                    trend={family.trend}
-                    confidenceLabel={family.confidence?.label}
-                    actionPrompt={family.actionPrompt}
-                    topSignalTitle={family.topSignals?.[0]?.title}
-                    gapLabel={familyGaps.get(family.familyName)?.label}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <DriftConfidencePanel
-              headline={`Showing ${coverage?.visibleSignals || 0} visible signals. ${coverage?.hiddenLowConfidenceSignals || 0} low-confidence signals remain hidden until coverage improves.`}
-              items={families.map((family) => ({
-                label: family.familyName,
-                value: `${family.confidence?.label || 'Medium'} confidence`,
-                note:
-                  family.confidence?.reasons?.[0] ||
-                  'Confidence is based on structural drift signal consistency over time.',
-              }))}
-            />
           </div>
         )}
 
@@ -430,7 +207,7 @@ const Signals = () => {
               }
               description={
                 setup?.readiness?.activityReady
-                  ? 'Activity is arriving. Reliable signals unlock after eligible teams have mapped coverage and the 30-day baseline has formed.'
+                  ? 'Activity is arriving. Comparisons require enough team data and a 30-day baseline.'
                   : 'Connect and authorize a data source, sync employees, confirm the timezone, and assign eligible teams. SignalTrue will not rank priorities from empty data.'
               }
               action={
