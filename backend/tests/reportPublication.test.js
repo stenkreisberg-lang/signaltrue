@@ -11,6 +11,8 @@ import MonthlyReport from '../models/monthlyReport.js';
 import { executiveActivity, reportIndex, teamOption } from '../services/reportPublication.js';
 import { completedReportingWeek } from '../utils/reportingPeriods.js';
 import { authenticateToken } from '../middleware/auth.js';
+import ProgramImpact from '../models/programImpact.js';
+import programs from '../routes/programRoutes.js';
 import trial from '../routes/trial.js';
 import teams from '../routes/teamRoutes.js';
 
@@ -19,6 +21,7 @@ let mongod, admin, org, team, headers;
 const app = express();
 app.use(express.json());
 app.use('/trial', trial);
+app.use('/api', programs);
 app.use('/teams', authenticateToken, teams);
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
@@ -97,6 +100,54 @@ test('anonymous links have a uniform retirement response and sharing grants no a
       .expect(200);
     expect(r.body).toEqual({ requiresSignIn: true, shareUrl: '/app/executive-summary' });
   }
+});
+test('programme listing and closure hide stored scores and never follow historical foreign links', async () => {
+  const other = new mongoose.Types.ObjectId();
+  const foreign = await Team.create({ orgId: other, name: 'Unrelated team', energyIndex: 90 });
+  const data = { name: 'Process review', startDate: '2026-03-01' };
+  const path = '/api/programs';
+  const record = await ProgramImpact.create({
+    ...data,
+    orgId: org._id,
+    teams: [team._id, foreign._id],
+    baselineEnergyIndex: 50,
+    roi: 'legacy',
+  });
+  const foreignRecord = await ProgramImpact.create({ ...data, orgId: other, teams: [foreign._id] });
+  const list = await request(app).get(path).set(headers).expect(200);
+  expect(list.body).toHaveLength(1);
+  expect(list.body[0].teams).toEqual([{ _id: team.id, name: team.name }]);
+  await request(app)
+    .post(path)
+    .set(headers)
+    .send({ ...data, teams: [foreign.id] })
+    .expect(400);
+  const created = await request(app)
+    .post(path)
+    .set(headers)
+    .send({ ...data, teams: [team.id], baselineEnergyIndex: 60 })
+    .expect(200);
+  expect((await ProgramImpact.findById(created.body._id)).baselineEnergyIndex).toBeUndefined();
+  await request(app)
+    .put(path + '/' + foreignRecord.id + '/close')
+    .set(headers)
+    .expect(404);
+  const closed = await request(app)
+    .put(path + '/' + record.id + '/close')
+    .set(headers)
+    .expect(200);
+  expect(closed.body.endDate).toBeTruthy();
+  expect(closed.body.teams).toEqual(list.body[0].teams);
+  for (const response of [list, created, closed]) {
+    expect(JSON.stringify(response.body)).not.toMatch(
+      /EnergyIndex|energyDelta|roi|legacy|Unrelated team/
+    );
+  }
+  const preserved = await ProgramImpact.findById(record.id);
+  expect(preserved.roi).toBe('legacy');
+  expect(preserved.baselineEnergyIndex).toBe(50);
+  expect(preserved.postEnergyIndex).toBeUndefined();
+  expect((await ProgramImpact.findById(foreignRecord.id)).endDate).toBeUndefined();
 });
 test('executive work patterns respect tenant, disabled feature, retired org and current account', async () => {
   const api = '/trial/executive-summary/';

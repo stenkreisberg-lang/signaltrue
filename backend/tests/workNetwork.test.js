@@ -278,3 +278,12 @@ describe('Work Network analysis', () => {
     });
   });
 });
+
+test('methodology describes the same contributor threshold as the protected network', () => {
+  const result = analyze();
+  expect(result.privacy.minimumContributors).toBeGreaterThanOrEqual(10);
+  expect(result.methodology.internalRules).toContain(
+    String(result.privacy.minimumContributors) + '-contributor reporting minimum'
+  );
+  expect(JSON.stringify(result)).not.toContain('at least eight invitees');
+});
