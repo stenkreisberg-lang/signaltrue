@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { publishable } from './v5/policy.js';
 import { completedReportingWeek } from '../utils/reportingPeriods.js';
 
@@ -54,7 +55,7 @@ export function executiveActivity(report, settings, now = new Date()) {
     +new Date(report.periodEnd) !== +expected.periodEnd
   )
     return hidden;
-  const min = Math.max(10, Number(settings?.minTeamSize) || 10);
+  const min = reportingMinimum(settings?.minTeamSize);
   const safe = publishable(report, min);
   if (safe.privacyRestricted || safe.groups.length !== 1) return hidden;
   const metrics = safe.groups[0].metrics

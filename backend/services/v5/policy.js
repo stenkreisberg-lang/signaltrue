@@ -1,4 +1,5 @@
-// Reviewed exceptions apply only to the V5 engine. Old settings never confer approval.
+import { reportingMinimum } from '../../utils/reportingMinimum.js';
+// The reporting minimum does not replace tenant approval or source permissions.
 export function policy(orgId, env = process.env.WORK_DESIGN_V5) {
   try {
     const item = JSON.parse(env || '{}')[String(orgId)];
@@ -14,12 +15,8 @@ export function policy(orgId, env = process.env.WORK_DESIGN_V5) {
       !['organisation', 'teams'].includes(item.partition)
     )
       return null;
-    const floor =
-      Number.isSafeInteger(item.floor) &&
-      typeof item.smallGroupReview === 'string' &&
-      item.smallGroupReview.trim()
-        ? Math.max(5, item.floor)
-        : 10;
+    if (item.floor !== undefined && !Number.isSafeInteger(item.floor)) return null;
+    const floor = reportingMinimum(item.floor);
     for (const [key, min, max] of [
       ['gap', 0, 30],
       ['block', 15, 480],
@@ -38,12 +35,16 @@ export function policy(orgId, env = process.env.WORK_DESIGN_V5) {
   }
 }
 export function concentrated(values) {
+  // In a pair even equal contributions are 50% each. Apply the 40% rule
+  // only when it is possible to satisfy it. Singletons are gated separately.
+  if (values.filter((value) => value > 0).length === 2) return false;
   const total = values.reduce((a, b) => a + b, 0);
   return total > 0 && values.some((v) => v > 0.4 * total);
 }
 export function privateCell(events, minimum) {
   const weights = new Map();
   for (const e of events) {
+    if (!e.actorUserId) return true;
     const k = String(e.actorUserId);
     weights.set(
       k,
@@ -53,10 +54,11 @@ export function privateCell(events, minimum) {
   }
   return (
     events.length > 0 &&
-    (weights.size < minimum || (minimum >= 5 && concentrated([...weights.values()])))
+    (weights.size < reportingMinimum(minimum) || concentrated([...weights.values()]))
   );
 }
-export function publishable(report, minimum = 10) {
+export function publishable(report, minimum) {
+  minimum = reportingMinimum(minimum);
   if (!report) return report;
   const safe = report.groups.filter(
     (g) => g.key === 'organisation' && g.protectedMinimum >= minimum

@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from './utils/reportingMinimum.js';
 import { retireScoreRoutes } from './middleware/retireScoreRoutes.js';
 import workDesignRoutes from './routes/workDesign.js';
 import { runWeekly } from './services/v5/weekly.js';
@@ -243,7 +244,7 @@ async function main() {
         await repairTehnopolCanonicalOrganization();
         // Recompute existing team eligibility. Teams of two may have been
         // incorrectly marked analyticsEnabled=false by the old eight-person floor.
-        await refreshTeamSizes(TEHNOPOL_CANONICAL_ORG_ID, 2);
+        await refreshTeamSizes(TEHNOPOL_CANONICAL_ORG_ID, MIN_CONTRIBUTORS);
         // HR-approved manager scopes are prepared as pending only.
         // No invitations, access grants, exports or customer emails.
         try {

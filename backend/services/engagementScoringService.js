@@ -30,6 +30,7 @@
  *   0.10 * calendar_normality_score
  */
 
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import EngagementStrainWeekly from '../models/engagementStrainWeekly.js';
 
 // ── Weights (spec Section 11) ──────────────────────────────────────────────────
@@ -131,7 +132,7 @@ export function calculateConfidenceScore({
   baseline,
   weeklyMetrics,
   activePeopleCount,
-  minimumTeamSize = 1,
+  minimumTeamSize = MIN_CONTRIBUTORS,
   integrationCoverage,
   subscores,
 }) {

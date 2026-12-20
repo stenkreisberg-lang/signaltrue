@@ -7,6 +7,7 @@
  * - Baseline confidence scoring based on data coverage
  */
 
+import { reportingMinimum } from './reportingMinimum.js';
 import { BASELINE_WEEKS, MIN_COVERAGE } from '../config/signalTemplates.js';
 
 /**
@@ -156,7 +157,7 @@ export function calculateDeltaAbs(currentValue, baselineValue) {
 export function meetsDataQualityRequirements(params) {
   const {
     activeUsersCount,
-    minGroupSize = 8,
+    minGroupSize,
     dataCoverage = 0,
     minCoverage = MIN_COVERAGE,
     sampleSize = 0,
@@ -164,7 +165,7 @@ export function meetsDataQualityRequirements(params) {
   } = params;
 
   // Privacy check: minimum group size
-  if (activeUsersCount < minGroupSize) {
+  if (activeUsersCount < reportingMinimum(minGroupSize)) {
     return {
       meets: false,
       reason: 'Below minimum group size for privacy',

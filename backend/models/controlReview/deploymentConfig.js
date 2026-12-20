@@ -43,7 +43,7 @@ const deploymentConfigSchema = new mongoose.Schema(
     jurisdictions: [{ type: String }],
     primaryJurisdiction: { type: String, default: DEFAULT_JURISDICTION },
 
-    minGroupSize: { type: Number, default: MIN_GROUP_SIZE_DEFAULT },
+    minGroupSize: { type: Number, default: MIN_GROUP_SIZE_DEFAULT, min: MIN_GROUP_SIZE_DEFAULT },
 
     defaultTimezone: { type: String, default: DEFAULT_TIMEZONE },
 

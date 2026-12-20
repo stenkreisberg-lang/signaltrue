@@ -291,8 +291,8 @@ const Trust = () => {
                   </div>
                   <h3 className="font-semibold text-[#0F172A] mb-2">Aggregation thresholds</h3>
                   <p className="text-caption text-[#475569]">
-                    The reporting floor is five active people. Some sensitive indicators require
-                    eight, and an organization can set a higher threshold.
+                    Each metric requires at least two distinct contributors. Organizations can set a
+                    higher minimum. Small groups may still reveal individual activity.
                   </p>
                 </div>
 

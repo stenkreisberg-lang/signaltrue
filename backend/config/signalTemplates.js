@@ -10,6 +10,7 @@
  * - Signal Convergence Detector (SCD)
  */
 
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import { rulesMatch } from '../services/thresholdRuleEvaluator.js';
 
 // ========== SHARED CONSTANTS ==========
@@ -23,7 +24,7 @@ export const WORKDAY_START = '09:00';
 export const WORKDAY_END = '18:00';
 
 // Minimum data requirements
-export const MIN_GROUP_SIZE = 8; // Privacy threshold
+export const MIN_GROUP_SIZE = MIN_CONTRIBUTORS; // Privacy threshold
 export const MIN_DAYS_WITH_DATA = 4; // Minimum days per week for valid signal
 export const MIN_COVERAGE = 0.6; // Minimum data coverage to avoid redaction
 

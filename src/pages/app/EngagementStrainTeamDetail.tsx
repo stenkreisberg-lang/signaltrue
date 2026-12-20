@@ -765,7 +765,7 @@ const EngagementStrainTeamDetail: React.FC = () => {
         <div className="border-t border-slate-800 pt-4">
           <p className="text-caption text-slate-600 text-center">
             All insights are derived from team-aggregate metadata only. No individual is identified,
-            scored, or monitored. Minimum team size: 8. Per-metric minimum contributors: 5.
+            scored, or monitored. Each metric requires at least two distinct contributors.
           </p>
         </div>
       </div>

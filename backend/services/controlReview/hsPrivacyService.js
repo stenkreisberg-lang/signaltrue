@@ -1,7 +1,7 @@
 /**
  * Minimum group size enforcement (spec §22.1).
  *
- * Default MIN_GROUP_SIZE = 10. Two-person aggregates can reveal individuals. This is a
+ * Default minimum is two contributors. Two-person aggregates can reveal individuals. This is a
  * product privacy and trust control, not a claim about legal sufficiency.
  *
  * The gate has to hold at every boundary — metrics, drilldowns, exports and the

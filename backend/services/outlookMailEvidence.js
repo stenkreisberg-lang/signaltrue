@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { privateCell } from './v5/policy.js';
 import { MailCursor, MailItem } from '../models/outlookMail.js';
 import Organization from '../models/organizationModel.js';
@@ -62,7 +63,7 @@ function firstReplies(events) {
 }
 
 export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {}, population }) {
-  minimum = Math.max(2, Number(minimum) || 2);
+  minimum = reportingMinimum(minimum);
   const weekend = new Intl.DateTimeFormat('en-GB', {
     timeZone: schedule.timezone || 'UTC',
     weekday: 'short',
@@ -214,7 +215,7 @@ export async function readMailSeries(
     })
       .select('_id teamId externalIds.microsoftUserId hrStructure.teamVerifiedAt')
       .lean();
-    const minimum = Math.max(10, schedule.minTeamSize || 2);
+    const minimum = reportingMinimum(schedule.minTeamSize);
     if (users.length < minimum) return [];
     const cursors = await MailCursor.find({
       orgId,

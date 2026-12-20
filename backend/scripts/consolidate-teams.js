@@ -4,6 +4,7 @@
  *   node scripts/consolidate-teams.js <name-or-domain>           # preview
  *   node scripts/consolidate-teams.js <name-or-domain> --apply   # merge
  */
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +49,7 @@ try {
     throw new Error(`Expected exactly one matching organization; found ${matches.length}`);
   }
   const org = matches[0];
-  const minTeamSize = Math.max(5, org.settings?.minTeamSize ?? 5);
+  const minTeamSize = reportingMinimum(org.settings?.minTeamSize);
 
   const result = apply
     ? await applyTeamConsolidation(org._id, { minTeamSize, aliases })

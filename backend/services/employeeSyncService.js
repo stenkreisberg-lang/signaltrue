@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { WebClient } from '@slack/web-api';
 import mongoose from 'mongoose';
 import User from '../models/user.js';
@@ -64,7 +65,7 @@ function pickCanonicalUser(users, eventCounts) {
 export async function mergeDuplicateEmployees(orgId, options = {}) {
   const { dryRun = false, protectedUserId = null } = options;
   const org = await Organization.findById(orgId);
-  const minimumTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
+  const minimumTeamSize = reportingMinimum(org?.settings?.minTeamSize);
   const orgDomain = resolveOrgWorkDomain(org);
 
   const users = await User.find({ orgId, isMasterAdmin: { $ne: true } });
@@ -274,6 +275,7 @@ function resolveDirectoryTeam(msUser, mapping) {
 }
 
 export async function refreshTeamSizes(orgId, minimumTeamSize) {
+  const minimum = reportingMinimum(minimumTeamSize);
   // Mongoose does not cast aggregation pipelines. Passing a string ObjectId
   // silently matches zero employees and can disable every team's analytics.
   const scopeId = mongoose.isValidObjectId(orgId)
@@ -292,8 +294,8 @@ export async function refreshTeamSizes(orgId, minimumTeamSize) {
       return Team.findByIdAndUpdate(team._id, {
         $set: {
           'metadata.actualSize': actualSize,
-          analyticsEnabled: actualSize >= minimumTeamSize,
-          operationalTeamEligible: actualSize >= Math.max(10, minimumTeamSize),
+          analyticsEnabled: actualSize >= minimum,
+          operationalTeamEligible: actualSize >= minimum,
         },
       });
     })
@@ -351,7 +353,7 @@ export async function remapWorkEventTeams(orgId) {
 export async function cleanupInvalidEmployees(orgId, options = {}) {
   const { protectedUserId = null, dryRun = false, sources = null } = options;
   const org = await Organization.findById(orgId);
-  const minimumTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
+  const minimumTeamSize = reportingMinimum(org?.settings?.minTeamSize);
   const orgDomain = resolveOrgWorkDomain(org);
   const userQuery = { orgId, isMasterAdmin: { $ne: true } };
   if (Array.isArray(sources) && sources.length > 0) {
@@ -1193,7 +1195,7 @@ export async function syncEmployeesFromMicrosoft(orgId, accessTokenOverride = nu
     });
     const invalidCleanup = await cleanupInvalidEmployees(orgId, { sources: ['microsoft'] });
     await Team.updateMany({ orgId, isActive: { $exists: false } }, { $set: { isActive: true } });
-    await refreshTeamSizes(orgId, Math.max(10, org.settings?.minTeamSize ?? 2));
+    await refreshTeamSizes(orgId, reportingMinimum(org.settings?.minTeamSize));
     const eventRemap = await remapWorkEventTeams(orgId);
 
     console.log('[EmployeeSync] Microsoft sync complete:', {

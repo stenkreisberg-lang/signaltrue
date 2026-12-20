@@ -8,6 +8,7 @@
  * 4. Admin controls for sensitive operations
  */
 
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
 import DataAccessLog from '../models/dataAccessLog.js';
@@ -186,7 +187,7 @@ export const rateLimitSensitiveEndpoints = (req, res, next) => {
   // This is a placeholder - in production, use express-rate-limit or similar
   // For now, just add headers to indicate rate limit policy
   res.setHeader('X-RateLimit-Policy', 'team-level-only');
-  res.setHeader('X-Privacy-Level', `aggregated-team-minimum-${req.minimumTeamSize || 5}`);
+  res.setHeader('X-Privacy-Level', `aggregated-team-minimum-${reportingMinimum(req.minimumTeamSize)}`);
   next();
 };
 

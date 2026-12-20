@@ -1,4 +1,5 @@
 // Trigger redeploy to clear Render cache
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 import { encryptString } from '../utils/crypto.js';
 
@@ -197,7 +198,7 @@ const organizationSchema = new mongoose.Schema(
     settings: {
       onboardingComplete: { type: Boolean, default: false },
       // Minimum formal team size (2+); sensitive metric disclosure remains gated separately.
-      minTeamSize: { type: Number, default: 10, min: 2 },
+      minTeamSize: { type: Number, default: MIN_CONTRIBUTORS, min: MIN_CONTRIBUTORS },
       timezone: { type: String, default: 'UTC' },
       reportLanguage: { type: String, enum: ['en', 'et'] },
       timezoneConfirmedAt: { type: Date },

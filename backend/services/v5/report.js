@@ -1,3 +1,5 @@
+import { resolveMinimumTeamSize } from '../../utils/privacyGate.js';
+import { reportingMinimum } from '../../utils/reportingMinimum.js';
 import { policy } from './policy.js';
 import { present, snapshots } from './weekly.js';
 import { version } from './metrics.js';
@@ -169,6 +171,7 @@ export async function supplement(html, orgId, role, locale, timezone, teamIds, n
   const config = policy(orgId);
   if (!config?.reports || (role === 'manager' && config.partition !== 'teams')) return html;
   try {
+    config.floor = reportingMinimum(config.floor, await resolveMinimumTeamSize(orgId));
     const scopes =
       config.partition === 'organisation'
         ? [{ id: 'organisation' }]

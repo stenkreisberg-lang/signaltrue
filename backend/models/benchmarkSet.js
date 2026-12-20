@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 
 /**
@@ -85,7 +86,7 @@ const benchmarkSetSchema = new mongoose.Schema(
       percentileRank: { type: Number },
       sampleSize: { type: Number },
       privacyCompliant: { type: Boolean, default: true }, // must be true
-      minimumGroupSize: { type: Number, default: 10 }, // for privacy
+      minimumGroupSize: { type: Number, default: MIN_CONTRIBUTORS, min: MIN_CONTRIBUTORS }, // for privacy
       lastUpdated: { type: Date },
     },
 

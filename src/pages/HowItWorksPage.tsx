@@ -45,7 +45,7 @@ const steps = [
     subtitle: 'Baseline',
     description:
       'SignalTrue learns the normal rhythm for each team: meeting load, focus availability, after-hours work, response delays, collaboration patterns, and management capacity.',
-    note: 'A qualified baseline normally needs 3–4 weeks, sufficient mapped coverage and at least five active people. Some indicators require eight.',
+    note: 'A qualified baseline normally needs 3–4 weeks, sufficient mapped coverage and at least two distinct contributors per metric. Organizations can set a higher minimum.',
   },
   {
     number: '03',

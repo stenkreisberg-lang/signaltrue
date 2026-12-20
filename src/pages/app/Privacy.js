@@ -301,7 +301,7 @@ function Privacy() {
               {[
                 {
                   title: 'Team-Level Only',
-                  description: 'All data aggregated (min. 5 people per team)',
+                  description: 'Team aggregates require at least two contributors',
                 },
                 {
                   title: 'GDPR Compliant',
@@ -674,7 +674,7 @@ function Privacy() {
               {
                 title: 'What We Track',
                 content:
-                  'We analyze aggregated team activity patterns including meeting frequency, message volume, response timing, and work hour patterns. All data is team-level only (minimum 5 people).',
+                  'We analyze aggregated team activity patterns including meeting frequency, message volume, response timing, and work hour patterns. Each reported metric requires at least two distinct contributors.',
               },
               {
                 title: 'What We Never Track',
@@ -689,7 +689,7 @@ function Privacy() {
               {
                 title: 'Aggregation Thresholds',
                 content:
-                  'All metrics require minimum 5 people per team. Individual-level data is never stored or displayed. Patterns shown are team averages only.',
+                  'Each metric requires at least two distinct contributors. Organizations can set a higher minimum. In a group of two, knowing your own activity may let you infer the other person’s activity.',
               },
               {
                 title: 'Data Retention',

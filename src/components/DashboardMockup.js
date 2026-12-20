@@ -341,8 +341,8 @@ const DashboardMockup = () => {
               Privacy & Aggregation
             </h4>
             <p style={{ fontSize: '12px', color: '#64748b', lineHeight: '1.5', margin: 0 }}>
-              All data displayed is aggregated at the team level (min. group size: 5). No individual
-              messages or calendar events are accessible.
+              All data displayed is aggregated at the team level (at least two contributors). No
+              individual messages or calendar events are accessible.
             </p>
             <p
               style={{

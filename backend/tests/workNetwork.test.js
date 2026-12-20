@@ -253,7 +253,7 @@ describe('Work Network analysis', () => {
     expect(readWorkNetworkMetric(result, 'outsideTeamShare', ['eng'])).toBeNull();
   });
 
-  test('suppresses a team pair with four contributors', () => {
+  test('reports a team pair with four contributors under the unified two-person minimum', () => {
     const participants = ['e1', 'e2', 'p1', 'p2'];
     const currentEvents = [
       ...meetingCopies('small-1', participants),
@@ -263,8 +263,9 @@ describe('Work Network analysis', () => {
     const result = analyze({ currentEvents });
 
     expect(result.readiness.ready).toBe(true);
-    expect(result.actualEdges).toHaveLength(0);
-    expect(result.summary.suppressedConnections).toBe(1);
+    expect(result.actualEdges).toHaveLength(1);
+    expect(result.actualEdges[0].contributorCount).toBe(4);
+    expect(result.summary.suppressedConnections).toBe(0);
   });
 
   test('grades rechecks in the correct direction for each network metric', () => {
@@ -281,7 +282,7 @@ describe('Work Network analysis', () => {
 
 test('methodology describes the same contributor threshold as the protected network', () => {
   const result = analyze();
-  expect(result.privacy.minimumContributors).toBeGreaterThanOrEqual(10);
+  expect(result.privacy.minimumContributors).toBe(2);
   expect(result.methodology.internalRules).toContain(
     String(result.privacy.minimumContributors) + '-contributor reporting minimum'
   );

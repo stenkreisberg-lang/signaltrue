@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import path from 'node:path';
@@ -17,15 +18,15 @@ async function main() {
     const orgResult = await organizations.updateMany(
       {
         $or: [
-          { 'settings.minTeamSize': { $lt: 5 } },
+          { 'settings.minTeamSize': { $lt: MIN_CONTRIBUTORS } },
           { 'settings.minTeamSize': { $exists: false } },
         ],
       },
-      { $set: { 'settings.minTeamSize': 5 } }
+      { $set: { 'settings.minTeamSize': MIN_CONTRIBUTORS } }
     );
     const teamResult = await teams.updateMany(
-      { 'metadata.actualSize': { $lt: 5 } },
-      { $set: { analyticsEnabled: false, privacyGateFiredAt: new Date() } }
+      { 'metadata.actualSize': { $lt: MIN_CONTRIBUTORS } },
+      { $set: { analyticsEnabled: false, operationalTeamEligible: false, privacyGateFiredAt: new Date() } }
     );
 
     console.log({

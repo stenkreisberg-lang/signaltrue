@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 
 /**
@@ -254,7 +255,8 @@ const signalSchemaV2 = new mongoose.Schema(
     dataQuality: {
       minGroupSize: {
         type: Number,
-        default: 8,
+        default: MIN_CONTRIBUTORS,
+        min: MIN_CONTRIBUTORS,
         comment: 'MIN_GROUP_SIZE for privacy - never show metrics for groups smaller than this',
       },
       activeUsersCount: {

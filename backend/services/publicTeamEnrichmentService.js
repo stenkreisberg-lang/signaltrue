@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import * as cheerio from 'cheerio';
@@ -643,7 +644,7 @@ export async function applyTeamMappingSuggestions({
   decisionMode = 'admin_approved',
 }) {
   const org = await Organization.findById(orgId).select('settings.minTeamSize').lean();
-  const minimumTeamSize = Math.max(2, Number(org?.settings?.minTeamSize) || 2);
+  const minimumTeamSize = reportingMinimum(org?.settings?.minTeamSize);
   const catchAllTeams = await Team.find({ orgId, name: CATCH_ALL_TEAM }).select('_id').lean();
   const unassignedFilter = {
     orgId,
@@ -738,6 +739,7 @@ export async function applyTeamMappingSuggestions({
                 ? '21-50'
                 : '50+';
       team.analyticsEnabled = actualSize >= minimumTeamSize;
+      team.operationalTeamEligible = team.analyticsEnabled;
       team.privacyGateFiredAt = actualSize >= minimumTeamSize ? null : new Date();
       await team.save();
     }

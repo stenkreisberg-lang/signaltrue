@@ -109,7 +109,10 @@ test('synthetic Graph to Mongo to team and weekly HTML without dispatch, preserv
     expect(rows).toHaveLength(4);
     expect(JSON.stringify(rows)).not.toMatch(/@|private|subject|body/i);
     const metrics = await readMailSeries(orgId, { teamId: team._id, now });
-    expect(metrics).toEqual([]);
+    expect(Object.fromEntries(metrics.map((m) => [m.key, m.current]))).toMatchObject({
+      email_sent: 2, email_received: 2, email_after_hours: 100,
+      email_weekend: 2, email_external: 100, email_response_minutes: null,
+    });
     expect(await readMailSeries(orgId, { teamId: new mongoose.Types.ObjectId(), now })).toEqual([]);
     const check = { getToken: api.getToken, pages: async () => dir };
     const proof = await collectDirectory(org, check);
@@ -122,7 +125,7 @@ test('synthetic Graph to Mongo to team and weekly HTML without dispatch, preserv
     );
     const report = await previewRollingBrief(org, periodEnd);
     const mail = renderWorkPatternBrief28Email(report);
-    expect(mail.html).not.toContain('Outlook · saadetud kirjad');
+    expect(mail.html).toContain('Outlook · saadetud kirjad');
     expect(mail.html).not.toMatch(/private|@company.test|Jane Archer/);
     expect(await SavedBrief.countDocuments()).toBe(0);
     const checkDisabled = await collectDirectory(org, {

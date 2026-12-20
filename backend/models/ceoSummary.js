@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 import crypto from 'node:crypto';
 
@@ -5,7 +6,7 @@ import crypto from 'node:crypto';
  * CEO Executive Summary Model
  *
  * Stores shareable CEO one-pager summaries that HR can forward to leadership.
- * Privacy-first: No individual names, team-level patterns only (min 5 people).
+ * Privacy-first: No individual names, team-level patterns only (minimum two contributors).
  */
 const ceoSummarySchema = new mongoose.Schema(
   {
@@ -125,7 +126,7 @@ const ceoSummarySchema = new mongoose.Schema(
 
     privacyStatement: {
       teamLevelOnly: { type: Boolean, default: true },
-      minTeamSize: { type: Number, default: 5 },
+      minTeamSize: { type: Number, default: MIN_CONTRIBUTORS, min: MIN_CONTRIBUTORS },
       noContentAccess: { type: Boolean, default: true },
       noIndividualMonitoring: { type: Boolean, default: true },
       notASurvey: { type: Boolean, default: true },

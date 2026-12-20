@@ -405,7 +405,7 @@ async function main() {
     );
   });
 
-  // Security Guild: below the minimum group size — suppressed everywhere.
+  // Security Guild: check each metric against the configured minimum.
   periods.forEach(({ periodStart }) => {
     events.push(
       ...generateWeek({
@@ -762,7 +762,7 @@ async function main() {
     teamId: smallTeam.team._id,
     suppressed: false,
   });
-  console.log(`Security Guild (6 people, below minimum 8): ${suppressed} suppressed rows, ${unsuppressed} unsuppressed.`);
+  console.log(`Security Guild (6 people): ${suppressed} suppressed rows, ${unsuppressed} unsuppressed.`);
 
   const auditCount = await ControlReviewAuditEvent.countDocuments({ tenantId });
   console.log(`Audit events recorded: ${auditCount}`);

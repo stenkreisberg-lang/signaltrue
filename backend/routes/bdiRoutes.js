@@ -311,7 +311,7 @@ router.get('/playbooks/:playbookId', requireAuth, async (req, res) => {
  * GET /api/dashboard/:teamId
  * Get comprehensive dashboard data for a team
  * Returns: BDI, Capacity, CLI, BTI, SRI, Timeline
- * PROTECTED: Requires 5+ team members, team-level only, audit logged
+ * PROTECTED: Requires at least two contributors, team-level only, audit logged
  */
 router.get(
   '/dashboard/:teamId',
@@ -347,7 +347,7 @@ router.get(
         interpretation:
           "Behavioral Drift Index shows whether a team's working patterns are changing compared to their own historical baseline. It detects early coordination and capacity issues before outcomes are affected.",
         privacyNotice:
-          'All metrics are team-level aggregated. Minimum 5 members required. No individual data.',
+          'All metrics are team-level aggregated. At least two contributors required. No individual data.',
       });
     } catch (error) {
       console.error('Error getting dashboard data:', error);

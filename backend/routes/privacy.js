@@ -4,6 +4,7 @@
  * Employee-facing public explainer
  */
 
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import express from 'express';
 import Organization from '../models/organizationModel.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -62,7 +63,7 @@ router.get('/explainer/:orgSlug', async (req, res) => {
     if (!org) {
       return res.status(404).json({ message: 'Organization not found' });
     }
-    const minimumTeamSize = Math.max(10, Number(org.settings?.minTeamSize) || 2);
+    const minimumTeamSize = reportingMinimum(org.settings?.minTeamSize);
 
     // Return public explainer content
     res.json({
@@ -134,7 +135,7 @@ router.get('/policy', async (req, res) => {
         {
           title: 'Aggregation Thresholds',
           content:
-            'Each organization may raise the minimum reporting team size, but it can never be lower than five people. Individual rankings and content are never displayed.',
+            'Each metric requires at least two distinct contributors. Organizations may set a higher minimum. Individual rankings and content are never displayed.',
         },
         {
           title: 'Data Retention',

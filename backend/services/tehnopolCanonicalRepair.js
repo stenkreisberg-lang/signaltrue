@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import Organization from '../models/organizationModel.js';
 import IntegrationConnection from '../models/integrationConnection.js';
 import Team from '../models/team.js';
@@ -45,7 +46,7 @@ export async function repairTehnopolCanonicalOrganization() {
       'settings.timezoneConfirmedAt': new Date(),
       // The same reporting and metric-contributor floor applies to all teams
       // with two or more mapped active people.
-      'settings.minTeamSize': 2,
+      'settings.minTeamSize': MIN_CONTRIBUTORS,
     },
   });
 
@@ -55,7 +56,7 @@ export async function repairTehnopolCanonicalOrganization() {
   // silently override the product's same-two-person reporting rule.
   await HsDeploymentConfig.updateMany(
     { tenantId: TEHNOPOL_CANONICAL_ORG_ID, minGroupSize: 8 },
-    { $set: { minGroupSize: 2 } }
+    { $set: { minGroupSize: MIN_CONTRIBUTORS } }
   );
   const teamTimezoneUpdate = await Team.updateMany(
     { orgId: TEHNOPOL_CANONICAL_ORG_ID, timezone: { $ne: 'Europe/Tallinn' } },

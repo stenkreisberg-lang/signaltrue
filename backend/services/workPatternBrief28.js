@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { occupied } from './v5/metrics.js';
 import { privateCell } from './v5/policy.js';
@@ -116,6 +117,7 @@ function* rollingSeries({
   schedule,
   minimum,
 }) {
+  minimum = reportingMinimum(minimum);
   const eligible = events.filter((event) => memberIds.has(id(event.actorUserId)));
   const weekday = new Intl.DateTimeFormat('en-GB', {
     timeZone: schedule.timezone || 'UTC',
@@ -456,7 +458,7 @@ export async function readScopeActivity(
       workdayStart: org.settings.workdayStart || '09:00',
       workdayEnd: org.settings.workdayEnd || '17:00',
     };
-    minimum = Math.max(10, minimum, org.settings.minTeamSize || 2);
+    minimum = reportingMinimum(minimum, org.settings.minTeamSize);
     const { people, managerIds } = await workloadRoster(orgId, org);
     const ids = people
       .filter((p) => !teamId || (id(p.teamId) === id(teamId) && !managerIds.has(id(p._id))))
@@ -489,7 +491,7 @@ async function generatePayload(org, reference, audit = false) {
     workdayEnd: org.settings?.workdayEnd || '17:00',
   };
   const weeks = rollingReportingWeeks(reference, schedule.timezone);
-  const minimum = Math.max(10, Number(org.settings?.minTeamSize) || 2);
+  const minimum = reportingMinimum(org.settings?.minTeamSize);
   const { people, managerIds } = await workloadRoster(org._id, org);
   const events = await readEvents(
     org._id,
