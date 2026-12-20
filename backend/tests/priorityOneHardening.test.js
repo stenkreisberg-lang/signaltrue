@@ -73,9 +73,9 @@ describe('Priority 1 security fixes', () => {
   });
 
   test('two-person teams use the same reporting minimum in every metric', () => {
-    expect(MIN_TEAM_DEFINITION_SIZE).toBe(10);
+    expect(MIN_TEAM_DEFINITION_SIZE).toBe(2);
     expect(Organization.schema.path('settings.minTeamSize').options.min).toBe(2);
-    expect(MIN_TEAM_SIZE).toBe(10);
-    expect(MIN_METRIC_CONTRIBUTORS).toBe(10);
+    expect(MIN_TEAM_SIZE).toBe(2);
+    expect(MIN_METRIC_CONTRIBUTORS).toBe(2);
   });
 });

@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS, reportingMinimum } from '../../utils/reportingMinimum.js';
 import { createHash } from 'node:crypto';
 import {
   workingWindows,
@@ -37,7 +38,7 @@ function metric(id, source, en, et, unit, formula, definition, selgitus, absolut
       permission: access[source],
       reference: refs[source === 'channel' ? 'teams' : source],
       coverage: 0.8,
-      minimum: 10,
+      minimum: MIN_CONTRIBUTORS,
       kind: 'descriptive',
       direction: 'context',
       comparison: 'weekly median and MAD, experimental',
@@ -251,8 +252,10 @@ function communication(rows, week, schedule, source) {
   return counts;
 }
 export function measure({ week, people, events, proof = {}, options = {}, now = new Date() }) {
-  const minimum = Math.max(5, options.floor || 10),
+  const minimum = reportingMinimum(options.floor),
     coverage = options.coverage || 0.8;
+  // Each mapped person can contribute at most once to the population.
+  people = [...new Map(people.filter((p) => p.id).map((p) => [String(p.id), p])).values()];
   const records = new Map();
   for (const e of events) {
     const k = String(e.actorUserId) + '/' + e.stream;

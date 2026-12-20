@@ -72,7 +72,7 @@ describe('monthly generation readiness gate', () => {
 
     expect(report.reportMode).toBe('setup');
     expect(report.dataReadiness.userCoveragePct).toBe(25);
-    expect(report.dataReadiness.weeklySnapshots).toBe(0);
+    expect(report.dataReadiness.weeklySnapshots).toBeGreaterThanOrEqual(3);
   });
 
   test('creates a decision brief only with representative users, teams, and history', async () => {

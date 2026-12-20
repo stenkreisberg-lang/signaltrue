@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import {LOCAL_WINDOW,UTC_WINDOW} from './calendarEvidence.js';
 import {readMailSeries} from './outlookMailEvidence.js';
 import {workPatternLabels} from './workPatternDecision.js';
@@ -67,7 +68,8 @@ export async function managerAudit({ orgId, actorUserId, managerUserId, teamId, 
  * an integration produced measurements. Seven-day results are deliberately
  * marked partial unless all seven days contain verified source evidence.
  */
-export function summarizeObservedTeamDays(daily = [], floor = 2) {
+export function summarizeObservedTeamDays(daily = [], floor) {
+  floor = reportingMinimum(floor);
   const eligible = daily.filter(day => Number(day.activePeopleCount) >= floor);
   const calendar = eligible.filter(day =>
     day.integrationCoverage?.hasCalendar && day.measurementEvidence?.calendarEventCount > 0);
@@ -152,8 +154,8 @@ export function buildRollingActorCohorts({ grouped = [], activeIds, teamId,
   return result;
 }
 
-export async function getScopedTeamMeasurements({ orgId, team, now = new Date(), minimum = 2, forReview = false, locale = 'en' }) {
-  const floor = Math.max(2, Number(minimum) || 2);
+export async function getScopedTeamMeasurements({ orgId, team, now = new Date(), minimum, forReview = false, locale = 'en' }) {
+  const floor = reportingMinimum(minimum);
   const teamId = team._id;
   const start = new Date(utcMonday(now).getTime() - 27 * 7 * DAY);
   const [records, roster] = await Promise.all([
@@ -336,5 +338,5 @@ export async function loadManagerRoster(req) {
 }
 export async function resolveOrgMinimum(orgId) {
   const org = await Organization.findById(orgId).select('settings.minTeamSize settings.timezone settings.reportLanguage').lean();
-  return {minimum:Math.max(10,Number(org?.settings?.minTeamSize)||2),locale:org?.settings?.reportLanguage || (org?.settings?.timezone === 'Europe/Tallinn' ? 'et' : 'en'),timezone:org?.settings?.timezone||'UTC'};
+  return {minimum:reportingMinimum(org?.settings?.minTeamSize),locale:org?.settings?.reportLanguage || (org?.settings?.timezone === 'Europe/Tallinn' ? 'et' : 'en'),timezone:org?.settings?.timezone||'UTC'};
 }

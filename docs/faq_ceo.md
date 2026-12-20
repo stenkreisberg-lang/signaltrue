@@ -19,7 +19,7 @@ As a CEO, you face challenges that SignalTrue addresses:
 
 Unlike monitoring tools that create surveillance and erode trust, SignalTrue:
 - Analyzes only metadata, never message content
-- Works at team level only (min 5 people)
+- Works at team level only (at least two contributors per metric)
 - Provides organizational insights without individual tracking
 - Maintains employee trust through transparent methodology
 

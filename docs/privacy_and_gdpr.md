@@ -11,7 +11,7 @@ SignalTrue is built from the ground up with privacy as a core design principle, 
 SignalTrue operates under the legal basis of **legitimate interest** for organizational improvement, with the following safeguards:
 
 - Only metadata is processed, never content
-- Team-level aggregation (minimum 5 people) ensures no individual identification
+- Team metrics require at least two distinct contributors. Organizations can set a higher minimum.
 - Transparent documentation of all data processing
 - Data minimization principles applied throughout
 
@@ -40,7 +40,7 @@ For absolute clarity on privacy protection:
 
 1. **No message content** - We never read emails, chats, or messages
 2. **No document access** - We never access files or documents
-3. **No individual tracking** - All metrics are team-level (min 5 people)
+3. **No individual tracking** - All metrics are team-level (at least two contributors per metric)
 4. **No surveillance** - No screen monitoring, keystroke logging, or activity tracking
 5. **No profiling** - No individual behavioral profiles or scores
 
@@ -51,7 +51,7 @@ For absolute clarity on privacy protection:
 Data is aggregated before storage:
 - Individual data points are never stored
 - Only team-level metrics are calculated and retained
-- Minimum team size of 5 ensures statistical anonymity
+- Small groups carry an inference risk. With two contributors, someone who knows their own contribution may deduce the other’s.
 
 ### Purpose Limitation
 

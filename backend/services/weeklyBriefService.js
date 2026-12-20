@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { supplement } from './v5/report.js';
 import { publishable } from './v5/policy.js';
 import {comparableRows} from './calendarEvidence.js';
@@ -652,7 +653,7 @@ function generateManagerPrompts({ tw, lw, sixWeekAvg, orgStatus, teamBDIData, tw
 export async function generateWeeklyBrief(orgId) {
   const org = await Organization.findById(orgId);
   if (!org) throw new Error('Organization not found');
-  const minimumTeamSize = Math.max(10, Number(org.settings?.minTeamSize) || 2);
+  const minimumTeamSize = reportingMinimum(org.settings?.minTeamSize);
   const sensitiveReportMinimum = minimumTeamSize;
   const teams = await Team.find({ orgId });
   const now = new Date();
@@ -3649,7 +3650,7 @@ export async function generateClientWeeklyEmail(orgId, { withAssets = false, iss
   const pilot = await rollingBriefOrg(orgId);
   if (pilot) {
     const report = withAssets ? await saveRollingBrief(pilot, issueDate) : await getLatestRollingBrief(pilot);
-    const email = renderWorkPatternBrief28Email(publishable(report,Math.max(10,pilot.settings?.minTeamSize||10)), {
+    const email = renderWorkPatternBrief28Email(publishable(report,reportingMinimum(pilot.settings?.minTeamSize)), {
       appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
     });
     email.html=await supplement(email.html,orgId,'hr',report.locale,report.timezone,null,issueDate);

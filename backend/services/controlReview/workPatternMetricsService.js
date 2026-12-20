@@ -11,6 +11,7 @@
  * when connector coverage actually supports it (§29).
  */
 
+import { reportingMinimum } from '../../utils/reportingMinimum.js';
 import WorkEvent from '../../models/workEvent.js';
 import OrgUnit from '../../models/orgUnit.js';
 import TeamWorkPatternMetric from '../../models/controlReview/teamMetric.js';
@@ -167,6 +168,7 @@ export async function resolveReportingGroup({
   periodEnd,
   minGroupSize,
 }) {
+  minGroupSize = reportingMinimum(minGroupSize);
   const own = await getTeamMembership({ tenantId, teamId, periodStart, periodEnd });
   if (own.length >= minGroupSize) {
     return { scope: 'TEAM', teamIds: [teamId], members: own, aggregatedFrom: null };
@@ -215,7 +217,7 @@ export async function computeTeamMetricsForPeriod({
   periodEnd,
   minGroupSize = null,
 }) {
-  const threshold = minGroupSize ?? (await resolveMinGroupSize(tenantId));
+  const threshold = reportingMinimum(minGroupSize ?? (await resolveMinGroupSize(tenantId)));
 
   const group = await resolveReportingGroup({
     tenantId,
@@ -552,7 +554,7 @@ export async function computeTeamMetricsForPeriod({
     },
   ];
 
-  const thresholdForMetric = Math.max(2, Number(threshold) || 2);
+  const thresholdForMetric = threshold;
   const intersectCount = [...calendarContributors].filter((id) =>
     messagingContributors.has(id)).length;
   const metricContributors = {

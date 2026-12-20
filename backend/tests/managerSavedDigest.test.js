@@ -1,7 +1,11 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
+import Organization from '../models/organizationModel.js';
+import ManagerAssignment from '../models/managerAssignment.js';
+import Team from '../models/team.js';
 import mongoose from 'mongoose';
 import ManagerReportDelivery from '../models/managerReportDelivery.js';
 import {
+  readManagerDigest,
   managerDigestTeam,
   managerDigestWeekRange,
   projectCurrentManagerDigest,
@@ -71,4 +75,25 @@ describe('saved manager report integrity', () => {
     expect(project({assignments:[assignment],teams:[{...team,isActive:false}]})).toBeNull();
     expect(project({assignments:[assignment],teams:[{...team,orgId:otherTeam._id}]})).toBeNull();
   });
+});
+
+test('saved manager reports require proof of the current organisation minimum', async () => {
+  let minTeamSize = 2;
+  const snapshot = { ...digestSnapshot, protectedMinimum: 2 };
+  const chain = (read) => ({ select() { return this; }, sort() { return this; }, lean: read });
+  try {
+    jest.spyOn(ManagerReportDelivery, 'findOne').mockReturnValue(chain(() => ({ ...record, digestSnapshot: snapshot })));
+    jest.spyOn(Organization, 'findOne').mockReturnValue(chain(() => ({ settings: { minTeamSize } })));
+    jest.spyOn(ManagerAssignment, 'find').mockReturnValue(chain(() => [assignment, otherAssignment]));
+    jest.spyOn(Team, 'find').mockReturnValue(chain(() => [team, otherTeam]));
+    const read = () => readManagerDigest({ user, weekKey: record.weekKey });
+    expect((await read()).teams).toHaveLength(2);
+    minTeamSize = 3;
+    expect(await read()).toBeNull();
+    minTeamSize = 2;
+    delete snapshot.protectedMinimum;
+    expect(await read()).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
 });

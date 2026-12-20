@@ -1,10 +1,11 @@
 /**
  * Idempotent Nobel Digital data-readiness repair.
  *
- * Applies the five-person privacy threshold, synchronizes Microsoft directory
+ * Respects the organisation’s reporting minimum, synchronizes Microsoft directory
  * departments, remaps historical events, and rebuilds the derived analytics
  * collections. Output is aggregate-only.
  */
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,7 @@ import EngagementBaseline from '../models/engagementBaseline.js';
 import EngagementStrainWeekly from '../models/engagementStrainWeekly.js';
 import { MicrosoftAdapter } from '../services/coreIntegrationAdapters.js';
 import {
+  refreshTeamSizes,
   remapWorkEventTeams,
   syncEmployeesFromMicrosoft,
 } from '../services/employeeSyncService.js';
@@ -65,8 +67,8 @@ async function main() {
     weeklyScores: await EngagementStrainWeekly.countDocuments({ orgId }),
   };
 
-  await Organization.findByIdAndUpdate(orgId, { $set: { 'settings.minTeamSize': 5 } });
-  await Team.updateMany({ orgId }, { $set: { isActive: true, analyticsEnabled: true } });
+  const minimum = reportingMinimum(org.settings?.minTeamSize);
+  await refreshTeamSizes(orgId, minimum);
 
   const until = new Date();
   const since = new Date(until.getTime() - BACKFILL_DAYS * DAY_MS);
@@ -180,7 +182,7 @@ async function main() {
   console.log(
     JSON.stringify(
       {
-        organizationConfiguredMinimum: 5,
+        organizationConfiguredMinimum: minimum,
         backfillDays: BACKFILL_DAYS,
         before,
         directory: {

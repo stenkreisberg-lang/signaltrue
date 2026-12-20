@@ -14,18 +14,19 @@
  * anonymous value arrays.
  */
 
+import { MIN_CONTRIBUTORS, reportingMinimum } from './reportingMinimum.js';
 import Organization from '../models/organizationModel.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-export const MIN_TEAM_DEFINITION_SIZE = 10;
+export const MIN_TEAM_DEFINITION_SIZE = MIN_CONTRIBUTORS;
 export const MIN_OPERATIONAL_TEAM_SIZE = MIN_TEAM_DEFINITION_SIZE;
-export const MIN_HEALTH_SAFETY_TEAM_SIZE = 10;
+export const MIN_HEALTH_SAFETY_TEAM_SIZE = MIN_CONTRIBUTORS;
 export const MIN_TEAM_SIZE = MIN_TEAM_DEFINITION_SIZE;
 export const MIN_METRIC_CONTRIBUTORS = MIN_TEAM_DEFINITION_SIZE;
 export const CONCENTRATION_THRESHOLD = 0.4; // Fraction above which to flag concentration
 
-// Legacy publication requires at least ten contributors.
+// Team, engagement and per-metric reporting share the same minimum.
 // This is a disclosure rule, not a claim that a two-person group is anonymous.
 export const MIN_ENGAGEMENT_TEAM_SIZE = MIN_HEALTH_SAFETY_TEAM_SIZE;
 
@@ -38,8 +39,7 @@ export async function resolveMinimumTeamSize(orgId) {
   if (!orgId) return MIN_TEAM_SIZE;
   try {
     const org = await Organization.findById(orgId).select('settings.minTeamSize').lean();
-    const configured = Number(org?.settings?.minTeamSize);
-    return Number.isFinite(configured) ? Math.max(configured, MIN_TEAM_SIZE) : MIN_TEAM_SIZE;
+    return reportingMinimum(org?.settings?.minTeamSize);
   } catch {
     return MIN_TEAM_SIZE;
   }
@@ -56,7 +56,7 @@ export async function resolveMinimumTeamSize(orgId) {
  * @returns {boolean}
  */
 export function checkTeamSize(activePeopleCount, min = MIN_TEAM_SIZE) {
-  return typeof activePeopleCount === 'number' && activePeopleCount >= Math.max(min, MIN_TEAM_SIZE);
+  return Number.isSafeInteger(activePeopleCount) && activePeopleCount >= reportingMinimum(min);
 }
 
 // ── Per-Metric Contributor Gate ────────────────────────────────────────────────
@@ -75,7 +75,7 @@ export function checkTeamSize(activePeopleCount, min = MIN_TEAM_SIZE) {
  * @returns {boolean}                 — true means: suppress this metric
  */
 export function suppressMetricIfTooFew(activePeopleCount, min = MIN_METRIC_CONTRIBUTORS) {
-  return !Number.isFinite(activePeopleCount) || activePeopleCount < Math.max(min, MIN_METRIC_CONTRIBUTORS);
+  return !checkTeamSize(activePeopleCount, min);
 }
 
 // ── Concentration Detection ────────────────────────────────────────────────────

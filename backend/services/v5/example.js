@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../../utils/reportingMinimum.js';
 import { measure } from './metrics.js';
 import { compare, revise, validateValue } from './review.js';
 import { present, pointsFor } from './weekly.js';
@@ -8,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 export function example() {
   const now = new Date('2026-12-14T09:00:00Z'),
     timezone = 'Europe/Tallinn';
-  const options = { floor: 10, coverage: 0.8 };
+  const options = { floor: MIN_CONTRIBUTORS, coverage: 0.8 };
   const schedule = {
     timezone,
     days: Array.from({ length: 5 }, (_, i) => ({

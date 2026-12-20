@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../../utils/reportingMinimum.js';
 import { Receipt, Weekly, Finding, migrate } from '../../models/workDesign.js';
 import Organization, { ACTIVE_ORG_FILTER } from '../../models/organizationModel.js';
 import Schedule from '../../models/controlReview/workingSchedule.js';
@@ -208,6 +209,7 @@ export async function processWeek(orgId, now = new Date()) {
     .select(pilotDirectoryFields + ' ' + mailOrgFields)
     .lean();
   if (!org || !usesDirectory(org) || !org.settings?.timezone) return;
+  options.floor = reportingMinimum(options.floor, org.settings.minTeamSize);
   const timezone = org.settings.timezone,
     { periodStart: start, periodEnd: end } = completedReportingWeek(now, timezone);
   if (

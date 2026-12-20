@@ -28,7 +28,7 @@ This timeframe allows for:
 - Kickoff meeting with key stakeholders
 - Use case definition workshop
 - Security and privacy review with IT
-- Pilot team selection (minimum 5 people per team)
+- Pilot team selection (at least two contributors per team)
 
 **Deliverables:**
 - Pilot plan document
@@ -110,7 +110,7 @@ This timeframe allows for:
 
 ## Pilot Team Requirements
 
-- Minimum 5 people per analysis group
+- At least two distinct contributors per metric
 - Teams should be using supported collaboration tools
 - Teams should represent typical organizational patterns
 - Recommended: Include 2-3 teams for comparison

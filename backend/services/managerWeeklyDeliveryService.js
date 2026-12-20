@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { supplement } from './v5/report.js';
 import { Resend } from 'resend';
 import User from '../models/user.js';
@@ -109,9 +110,9 @@ export async function readManagerDigest({user,weekKey}){
    ManagerReportDelivery.findOne({orgId:user.orgId,managerUserId:user._id,weekKey,
      status:{$in:['sent','delivered']},digestSnapshot:{$exists:true}})
      .select('orgId managerUserId weekKey status sentAt digestSnapshot').sort({sentAt:-1}).lean(),
-   Organization.exists({_id:user.orgId,...ACTIVE_ORG_FILTER}),
+   Organization.findOne({_id:user.orgId,...ACTIVE_ORG_FILTER}).select('settings.minTeamSize').lean(),
  ]);
- if(!record?.digestSnapshot||!org||!(record.digestSnapshot.protectedMinimum>=10))return null;
+ if(!record?.digestSnapshot||!org||!(record.digestSnapshot.protectedMinimum>=reportingMinimum(org.settings?.minTeamSize)))return null;
  const scopes=[...record.digestSnapshot.teams,...record.digestSnapshot.missingScopes];
  const [assignments,teams]=await Promise.all([
    ManagerAssignment.find({_id:{$in:scopes.map(s=>s.assignmentId)},orgId:user.orgId,

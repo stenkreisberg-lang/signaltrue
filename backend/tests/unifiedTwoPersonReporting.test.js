@@ -6,7 +6,7 @@ import {
   checkTeamSize,
   suppressMetricIfTooFew,
 } from '../utils/privacyGate.js';
-import { buildEligibleTeamTrends } from '../services/reportTrendService.js';
+import { buildEligibleTeamTrends, protectTrendSources } from '../services/reportTrendService.js';
 import { buildRollingActorCohorts, summarizeObservedTeamDays } from '../services/managerIntelligenceService.js';
 
 const now = new Date('2026-11-11T13:00:00.000Z');
@@ -33,12 +33,12 @@ const actorWeeks = {
 };
 
 describe('unified team reporting minimum', () => {
-  test('requires ten contributors for publication', () => {
-    expect(MIN_TEAM_SIZE).toBe(10);
-    expect(MIN_METRIC_CONTRIBUTORS).toBe(10);
-    expect(MIN_ENGAGEMENT_TEAM_SIZE).toBe(10);
-    expect(checkTeamSize(2)).toBe(false);
-    expect(suppressMetricIfTooFew(2)).toBe(true);
+  test('uses two active mapped contributors everywhere with no alternate approval gate', () => {
+    expect(MIN_TEAM_SIZE).toBe(2);
+    expect(MIN_METRIC_CONTRIBUTORS).toBe(2);
+    expect(MIN_ENGAGEMENT_TEAM_SIZE).toBe(2);
+    expect(checkTeamSize(2)).toBe(true);
+    expect(suppressMetricIfTooFew(2)).toBe(false);
     expect(checkTeamSize(1)).toBe(false);
     expect(suppressMetricIfTooFew(1)).toBe(true);
   });
@@ -94,4 +94,15 @@ describe('unified team reporting minimum', () => {
     expect(x.metrics.find(m=>m.key==='teams_messages').value).toBe(4);
     expect(x.metrics.find(m=>m.key==='after_hours_messages').value).toBe(25);
   });
+});
+
+test('trend series protect each source including the original totals', () => {
+  const point = { messages: 9, after_hours: 10, meetings: 3, meeting_hours: 2 };
+  expect(protectTrendSources(point, 2, 1)).toMatchObject({
+    meetings: 3, meeting_hours: 2, messages: null, after_hours: null,
+  });
+  expect(protectTrendSources(point, 1, 2)).toMatchObject({
+    meetings: null, meeting_hours: null, messages: 9, after_hours: 10,
+  });
+  expect(protectTrendSources(point, 2, 2, 3)).toMatchObject({ meetings: null, messages: null });
 });

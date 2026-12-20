@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 import Organization from '../models/organizationModel.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -231,7 +232,7 @@ export async function getOrganizationReadiness(orgOrId) {
     if (teamId) activeUsersByTeam.set(teamId, (activeUsersByTeam.get(teamId) || 0) + 1);
   }
 
-  const minTeamSize = Math.max(10, Number(org.settings?.minTeamSize) || 2);
+  const minTeamSize = reportingMinimum(org.settings?.minTeamSize);
   const namedTeams = teams.filter((team) => !CATCH_ALL_TEAMS.has(String(team.name).toLowerCase()));
   const eligibleTeams = namedTeams.filter(
     (team) => (activeUsersByTeam.get(id(team)) || 0) >= minTeamSize

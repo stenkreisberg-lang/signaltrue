@@ -20,7 +20,7 @@ SignalTrue helps organizations:
 Unlike traditional monitoring tools, SignalTrue:
 
 - Analyzes only **metadata**, never message content
-- Operates at **team level only** (minimum 5 people per analysis group)
+- Operates at **team level only** (at least two contributors per metric)
 - Never tracks individual employee behavior or performance
 - Provides insights without surveillance
 

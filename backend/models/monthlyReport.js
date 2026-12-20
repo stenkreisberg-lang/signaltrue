@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../utils/reportingMinimum.js';
 import mongoose from 'mongoose';
 
 const monthlyReportSchema = new mongoose.Schema(
@@ -47,7 +48,7 @@ const monthlyReportSchema = new mongoose.Schema(
       weeklySnapshots: { type: Number, default: 0 },
       calendarWeeks: Number,
       messagingWeeks: Number,
-      minimumTeamSize: { type: Number, default: 2 },
+      minimumTeamSize: { type: Number, default: MIN_CONTRIBUTORS },
     },
     actionOutcomes: {
       managerReviewed: Number, managerImproved: Number, managerInsufficient: Number,

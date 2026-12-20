@@ -4,6 +4,7 @@
  * Employee-facing public explainer
  */
 
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import express from 'express';
 import Organization from '../models/organizationModel.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -62,7 +63,7 @@ router.get('/explainer/:orgSlug', async (req, res) => {
     if (!org) {
       return res.status(404).json({ message: 'Organization not found' });
     }
-    const minimumTeamSize = Math.max(10, Number(org.settings?.minTeamSize) || 2);
+    const minimumTeamSize = reportingMinimum(org.settings?.minTeamSize);
 
     // Return public explainer content
     res.json({
@@ -85,7 +86,7 @@ router.get('/explainer/:orgSlug', async (req, res) => {
         howWeProtect: [
           `All data reported at team level (organization minimum: ${minimumTeamSize})`,
           minimumTeamSize < 3
-            ? 'Small-team reporting is enabled by the organization and may allow team results to be inferred'
+            ? 'With two contributors, someone who knows their own activity may infer the other person’s activity'
             : 'Team-size thresholds reduce the risk of individual inference',
           'GDPR compliant data handling and storage',
           'OAuth-only access (read-only permissions)',
@@ -134,7 +135,7 @@ router.get('/policy', async (req, res) => {
         {
           title: 'Aggregation Thresholds',
           content:
-            'Each organization may raise the minimum reporting team size, but it can never be lower than five people. Individual rankings and content are never displayed.',
+            'Each metric requires at least two distinct contributors. Organizations may set a higher minimum. Individual rankings and content are never displayed.',
         },
         {
           title: 'Data Retention',

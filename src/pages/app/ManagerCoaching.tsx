@@ -428,7 +428,7 @@ function ReadinessChecklist({ requirements }: { requirements: ReadinessRequireme
     [
       'Privacy threshold',
       requirements.privacy?.passed,
-      `${requirements.privacy?.activeReports || 0} of ${requirements.privacy?.minimumRequired || 8} required active reports`,
+      `${requirements.privacy?.activeReports || 0} of ${requirements.privacy?.minimumRequired || 2} required active reports`,
     ],
     [
       'Calendar coverage',

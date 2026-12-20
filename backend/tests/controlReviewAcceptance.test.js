@@ -378,13 +378,13 @@ describe('§36.2 — a case can be created from a PatternFinding after human app
   });
 });
 
-describe('§36.3 / §37 — small groups roll up', () => {
-  it('rolls the six-person team up', async () => {
+describe('§36.3 / §37 — all teams with two mapped contributors use the same reporting logic', () => {
+  it('reports the existing six-person team directly without parent rollup', async () => {
     const rows = await TeamWorkPatternMetric.find({
       tenantId, teamId: teams.small.team._id,
     }).lean();
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((row) => row.reportingGroup.scope === 'ORGANISATION')).toBe(true);
+    expect(rows.every((row) => row.reportingGroup.scope === 'TEAM')).toBe(true);
     expect(rows.some((row) => row.suppressed === false && row.value !== null)).toBe(true);
   });
 
@@ -395,8 +395,8 @@ describe('§36.3 / §37 — small groups roll up', () => {
     }).lean();
     expect(row).toBeTruthy();
     expect(row.value).toBeGreaterThan(0);
-    expect(row.reportingGroup.scope).toBe('ORGANISATION');
-    expect(row.reportingGroup.aggregatedFrom).not.toBeNull();
+    expect(row.reportingGroup.scope).toBe('TEAM');
+    expect(row.reportingGroup.aggregatedFrom).toBeNull();
   });
 
   it('never reports a metric describing a single-person organisation', async () => {
@@ -419,25 +419,25 @@ describe('§36.3 / §37 — small groups roll up', () => {
       periodEnd: periods[periods.length - 2].periodEnd,
     });
     expect(rows.every((row) => row.suppressed)).toBe(true);
-    expect(rows[0].suppressionReason).toMatch(/fewer than 10 people/);
+    expect(rows[0].suppressionReason).toMatch(/fewer than 2 people/);
     expect(rows.every((row) => row.value === null)).toBe(true);
   });
 
-  it('defaults to ten and permits a customer to raise or return the threshold', async () => {
-    expect(MIN_GROUP_SIZE_DEFAULT).toBe(10);
+  it('defaults to two and permits a customer to raise or return the threshold', async () => {
+    expect(MIN_GROUP_SIZE_DEFAULT).toBe(2);
     await trustService.updateConfiguration({ tenantId, actor, updates: { minGroupSize: 3 } });
     const config = await HsDeploymentConfig.findOne({ tenantId }).lean();
-    expect(config.minGroupSize).toBe(10);
-    await trustService.updateConfiguration({ tenantId, actor, updates: { minGroupSize: 12 } });
+    expect(config.minGroupSize).toBe(3);
+    await trustService.updateConfiguration({ tenantId, actor, updates: { minGroupSize: 10 } });
     const raised = await HsDeploymentConfig.findOne({ tenantId }).lean();
-    expect(raised.minGroupSize).toBe(12);
+    expect(raised.minGroupSize).toBe(10);
     await trustService.updateConfiguration({ tenantId, actor, updates: { minGroupSize: 2 } });
   });
 
   it('suppresses a group when only one contributor is actually mapped', async () => {
     const result = await checkGroup({ tenantId, teamId: teams.small.team._id, groupSize: 1 });
     expect(result.allowed).toBe(false);
-    expect(result.minGroupSize).toBe(10);
+    expect(result.minGroupSize).toBe(2);
   });
 });
 
@@ -553,15 +553,16 @@ describe('§36.6 — P0 metrics are calculated from content-free events', () => 
     expect(byMetric.COORDINATION_CHANNEL_LOAD.components.byChannelPerPerson).toHaveProperty('meetings');
   });
 
-  it('suppresses two manager contributors without person-level manager breakdowns', async () => {
+  it('reports two manager contributors without person-level manager breakdowns', async () => {
     const row = await TeamWorkPatternMetric.findOne({
       tenantId,
       teamId: teams.clean.team._id,
       metric: 'MANAGEMENT_LAYER_COORDINATION_LOAD',
     }).lean();
-    expect(row.suppressed).toBe(true);
-    expect(row.value).toBeNull();
-    expect(row.components||{}).not.toHaveProperty('perManager');
+    expect(row.suppressed).toBe(false);
+    expect(row.contributorCount).toBeGreaterThanOrEqual(2);
+    expect(row.components.managerCount).toBeGreaterThanOrEqual(2);
+    expect(row.components).not.toHaveProperty('perManager');
   });
 
   it('stores no message or email content on any work event', async () => {
@@ -1484,7 +1485,7 @@ describe('§36.22 — the Trust Deployment Pack gates connector activation', () 
 });
 
 describe('per-metric contributor privacy', () => {
-  it('suppresses a large team when three mapped people contributed, using the same minimum of two', async () => {
+  it('measures a large team when three mapped people contributed, using the same minimum of two', async () => {
     const periodStart = new Date(periods[periods.length - 1].periodEnd.getTime() + DAY_MS);
     const periodEnd = new Date(periodStart.getTime() + 7 * DAY_MS);
     const contributors = teams.clean.memberIds.slice(0, 3);
@@ -1500,10 +1501,10 @@ describe('per-metric contributor privacy', () => {
     expect(rows).toHaveLength(6);
     const meeting = rows.find((row) => row.metric === 'MEETING_LOAD');
     const coordination = rows.find((row) => row.metric === 'COORDINATION_CHANNEL_LOAD');
-    expect(meeting.suppressed).toBe(true);
-    expect(meeting.value).toBeNull();
-    expect(coordination.suppressed).toBe(true);
-    expect(coordination.value).toBeNull();
+    expect(meeting.suppressed).toBe(false);
+    expect(meeting.contributorCount).toBe(3);
+    expect(coordination.suppressed).toBe(false);
+    expect(coordination.contributorCount).toBe(3);
   });
 });
 

@@ -1,3 +1,4 @@
+import { MIN_CONTRIBUTORS } from '../../utils/reportingMinimum.js';
 /**
  * Control-Verification module — shared enums and defaults.
  *
@@ -184,8 +185,8 @@ export const HS_ROLES = [
 ];
 
 // §22.1 — privacy/trust control. Not a statement of legal sufficiency.
-export const MIN_GROUP_SIZE_DEFAULT = 10;
-export const MIN_GROUP_SIZE_RECOMMENDED = 10;
+export const MIN_GROUP_SIZE_DEFAULT = MIN_CONTRIBUTORS;
+export const MIN_GROUP_SIZE_RECOMMENDED = MIN_CONTRIBUTORS;
 
 // §11.2 — baseline defaults.
 export const BASELINE_WEEKS_DEFAULT = 8;

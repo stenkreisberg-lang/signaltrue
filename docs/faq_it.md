@@ -127,10 +127,7 @@ Instant revocation through:
 
 ### What's the minimum team size?
 
-5 people minimum per analysis group. This ensures:
-- No individual identification possible
-- Statistical validity of patterns
-- Privacy protection by design
+Each metric requires at least two distinct contributors in its reporting window. An organization can set a higher minimum. In a group of two, a person who knows their own activity may infer the other person’s activity from a total or average.
 
 ### Is data used for AI training?
 

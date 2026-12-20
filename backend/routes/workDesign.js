@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import express from 'express';
 import mongoose from 'mongoose';
 const valid = mongoose.isObjectIdOrHexString;
@@ -45,9 +46,10 @@ router.use(async (req, res, next) => {
     const config = policy(orgId);
     if (!config || (role === 'staff' && !config.validation)) return denied(res);
     const org = await Organization.findOne({ _id: orgId, ...ACTIVE_ORG_FILTER })
-      .select('settings.timezone settings.reportLanguage')
+      .select('settings.timezone settings.reportLanguage settings.minTeamSize')
       .lean();
     if (!org?.settings?.timezone) return denied(res);
+    config.floor = reportingMinimum(config.floor, org.settings.minTeamSize);
     const teamMode = config.partition === 'teams';
     let scopes = [];
     if (teamMode) {

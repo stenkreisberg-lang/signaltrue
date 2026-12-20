@@ -13,6 +13,7 @@
  * identically are merged; anything requiring judgement is reported for a human
  * to decide, never merged automatically.
  */
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
 import WorkEvent from '../models/workEvent.js';
@@ -53,7 +54,7 @@ function buildAliasKeys(aliases = []) {
 }
 
 export async function planTeamConsolidation(orgId, options = {}) {
-  const minTeamSize = options.minTeamSize ?? 5;
+  const minTeamSize = reportingMinimum(options.minTeamSize);
   const aliasKeys = buildAliasKeys(options.aliases);
   const teams = await Team.find({ orgId }).select('name createdAt').lean();
 

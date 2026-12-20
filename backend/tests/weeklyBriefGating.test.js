@@ -169,11 +169,11 @@ describe('small teams use the same metrics and source-coverage rules', () => {
     expect(snapshot.reportMode).toBe('full');
     expect(snapshot.payload.coverage.mappingCoveragePct).toBe(100);
     const operations = snapshot.payload.teamReadiness.find(item => item.teamName === 'Operations');
-    expect(operations.status).toBe('Suppressed');
+    expect(operations.status).toBe('Not enough mapped activity');
     expect(html).toContain('Weekly Intelligence Brief');
   });
 
-  test('a four-person team stays below publication threshold', async () => {
+  test('a four-person team with mapped events receives normal full report without invented confidence', async () => {
     const org = await Organization.create({name:'Small Teams',industry:'Other'});
     const team = await Team.create({name:'Small Team',orgId:org._id});
     const users = await User.insertMany(Array.from({length:4}, (_, i) => ({
@@ -182,11 +182,11 @@ describe('small teams use the same metrics and source-coverage rules', () => {
     })));
     await seedMeetingEvents(org,team,users,4);
     const html = await generateWeeklyBrief(org._id);
-    expect(html).not.toContain('Weekly Intelligence Brief');
+    expect(html).toContain('Weekly Intelligence Brief');
     const snapshot = await WeeklyBriefSnapshot.findOne({orgId:org._id}).lean();
-    expect(snapshot.reportMode).toBe('setup');
+    expect(snapshot.reportMode).toBe('full');
     expect(snapshot.payload.coverage.mappingCoveragePct).toBe(100);
-    expect(html).not.toContain('Week-over-week comparison');
+    expect(html).toContain('Insufficient data');
   });
 });
 

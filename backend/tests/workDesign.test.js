@@ -29,7 +29,7 @@ const options = { coverage: 0.8, floor: 10 };
 const people = Array.from({ length: 12 }, (_, i) => ({ id: String(i), schedule }));
 const good = { success: people.map((p) => p.id), permission: true, complete: true, at: now };
 const stamp = (min) => new Date(+week.start + min * 60000);
-test('tenant consent, expiry and reviewed exception fail closed', () => {
+test('tenant consent and expiry remain required with the two-contributor minimum', () => {
   const cfg = {
     purpose: 'process review',
     customerApproval: 'A',
@@ -49,10 +49,12 @@ test('tenant consent, expiry and reviewed exception fail closed', () => {
   expect(read({ from: 'invalid' })).toBeNull();
   expect(read({ reports: 'false' })).toBeNull();
   expect(read({ mail: 'true' })).toBeNull();
-  expect(read({ smallGroupReview: ' ' }).floor).toBe(10);
+  expect(read({ floor: undefined }).floor).toBe(2);
   expect(read({ until: '2000-01-01' })).toBeNull();
-  expect(read({}).floor).toBe(10);
-  expect(read({ smallGroupReview: 'approval' }).floor).toBe(5);
+  expect(read({}).floor).toBe(2);
+  expect(read({ floor: 1 }).floor).toBe(2);
+  expect(read({ floor: 12 }).floor).toBe(12);
+  expect(read({ floor: '12' })).toBeNull();
   const old = {
     groups: [
       {

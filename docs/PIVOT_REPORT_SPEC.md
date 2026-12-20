@@ -318,7 +318,7 @@ Change `backend/routes/billing.js` line item from fixed `quantity: 1` to **per-m
 
 ## 9. Privacy / compliance guardrails (hard rules)
 
-1. **Suppression gate** (`utils/privacyGate.js`): team min ≥ 8 contributors; per-metric min ≥ 5; flag/suppress if any single contributor > 40% of a metric. **Raise default `MIN_TEAM_SIZE` from 1.** Suppressed → no score rendered.
+1. **Suppression gate** (`utils/reportingMinimum.js`) requires at least two distinct contributors per team and metric. Apply any higher configured minimum. Withhold scores that fail the gate. See `v5/methodology.md` for concentration checks.
 2. **Pseudonymization:** `personHash = HMAC_SHA256(orgSalt, userId)`; never store raw name/email in the analytics/graph layer; restrict raw event layer; encrypt OAuth tokens (fix the `SECRET_KEY`/`ENCRYPTION_KEY` mismatch).
 3. **Tenant isolation:** apply `requireOrganizationAccess()` + team-ownership check to every `:orgId`/`:teamId` route (fixes IDOR).
 4. **Language rules (EU AI Act Art. 5(1)(f)):** never output individual emotional/psychological state. Replace: "burnout/engaged/feeling" → "workload/structural overload/coordination load." All AI prompts include this constraint.

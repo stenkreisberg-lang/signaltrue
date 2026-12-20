@@ -1,3 +1,5 @@
+import { resolveMinimumTeamSize } from '../utils/privacyGate.js';
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import {comparableRows,LOCAL_WINDOW} from './calendarEvidence.js';
 import mongoose from 'mongoose';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
@@ -165,10 +167,22 @@ export const TEAM_TREND_DIMENSIONS = Object.freeze([
   { key: 'calendarFragmentation', label: 'Calendar fragmentation index', unit: '/100' },
 ]);
 
+// Filter raw values as well as derived trends. A second calendar contributor
+// cannot authorise a message count from a single sender (or vice versa).
+export function protectTrendSources(point, calendar, messaging, minimum) {
+  const floor = reportingMinimum(minimum);
+  const result = { ...point };
+  for (const { key } of TREND_METRICS) {
+    const contributors = ['messages', 'after_hours'].includes(key) ? messaging : calendar;
+    if (!(contributors >= floor)) result[key] = null;
+  }
+  return result;
+}
+
 export function buildEligibleTeamTrends({ records, teams, activeMemberCounts, actorsByWeek,
   calendarActorsByWeek = null, messagingActorsByWeek = null,
-  minimumGroupSize = 2, now = new Date(), anchorDay = 0 }) {
-  const floor = Math.max(2, Number(minimumGroupSize) || 2);
+  minimumGroupSize, now = new Date(), anchorDay = 0 }) {
+  const floor = reportingMinimum(minimumGroupSize);
   const allRecords = normalizeRecords(records).filter(r => r.teamId && !r.userId);
   const results = [];
   for (const team of teams || []) {
@@ -192,7 +206,7 @@ export function buildEligibleTeamTrends({ records, teams, activeMemberCounts, ac
       const eligibleCalendar = eligible && calendar >= floor;
       const eligibleMessaging = eligible && messaging >= floor;
       return {
-        ...p,
+        ...protectTrendSources(p, calendar, messaging, floor),
         actors: eligible ? actors : null,
         calendarActors: eligibleCalendar ? calendar : null,
         messagingActors: eligibleMessaging ? messaging : null,
@@ -257,7 +271,8 @@ export function buildTimelineAnnotations({ contexts = [], interventions = [], te
     });
   return [...events, ...actions].filter(e => new Date(e.date) <= now).sort((a, b) => a.date.localeCompare(b.date)).slice(-30);
 }
-export async function getReportTrendSeries(orgId, now = new Date(), { includeTeams = false, minimumGroupSize = 2 } = {}) {
+export async function getReportTrendSeries(orgId, now = new Date(), { includeTeams = false, minimumGroupSize } = {}) {
+  const floor = reportingMinimum(minimumGroupSize ?? await resolveMinimumTeamSize(orgId));
   const start = new Date(monday(now).getTime() - 27 * 7 * DAY);
   const scopedOrgId = mongoose.isValidObjectId(orgId) ? new mongoose.Types.ObjectId(String(orgId)) : orgId;
   const [records, contexts, actorDays] = await Promise.all([
@@ -266,37 +281,42 @@ export async function getReportTrendSeries(orgId, now = new Date(), { includeTea
       .select('tag weekStart weekEnd teamId').limit(100).lean(),
     WorkEvent.aggregate([
       { $match: { orgId: scopedOrgId, timestamp: { $gte: start, $lte: now },
-        actorUserId: { $ne: null }, eventType: 'meeting',
-        source: { $in: ['microsoft-outlook', 'google-calendar'] } } },
-      { $group: { _id: { $dateToString: { format: '%Y-%m-%d',
-        date: '$timestamp', timezone: 'UTC' } }, actors: { $addToSet: '$actorUserId' } } },
+        actorUserId: { $ne: null }, $or: [
+          { eventType: 'meeting', source: { $in: ['microsoft-outlook', 'google-calendar', 'microsoft-teams'] } },
+          { eventType: 'message', source: { $in: ['microsoft-teams', 'slack', 'google-chat'] } },
+        ] } },
+      { $group: { _id: { type: '$eventType', day: { $dateToString: { format: '%Y-%m-%d',
+        date: '$timestamp', timezone: 'UTC' } } }, actors: { $addToSet: '$actorUserId' } } },
     ]),
   ]);
   const org = buildReportTrendSeries(records, now);
   // Normalise aggregate participant-hours and calendar windows using the people
   // actually represented in EACH sampled seven-day observation, never today's
   // actor population or the pooled six-week population.
-  const actorMap = new Map(actorDays.map(r => [r._id, r.actors.map(id)]));
-  const countActors = sampled => {
+  const actorMap = new Map(actorDays.map(r => [r._id.type + ':' + r._id.day, r.actors.map(id)]));
+  const countActors = (sampled, type) => {
     if (!sampled) return 0;
     const end = new Date(sampled + 'T00:00:00Z');
     if (!Number.isFinite(end.getTime())) return 0;
     const seen = new Set();
     for (let back = 0; back < 7; back++) {
       const key = dayKey(new Date(end.getTime() - back * DAY));
-      for (const actor of actorMap.get(key) || []) seen.add(actor);
+      for (const actor of actorMap.get(type + ':' + key) || []) seen.add(actor);
     }
     return seen.size;
   };
   const actual = new Map(records.filter(r=>!r.teamId && !r.userId && r.calculationWindowVersion===LOCAL_WINDOW)
-    .map(r=>[dayKey(r.date),r.calendarContributors]));
+    .map(r=>[dayKey(r.date),r]));
   const normalise = point => {
     if (!point) return point;
     const sample=point.sampledOn || point.sourceDate;
-    const actors = actual.has(sample) ? actual.get(sample) : countActors(sample);
-    return { ...point, representedCalendarActors: actors,
-      meeting_hours: actors > 0 && Number.isFinite(point.meeting_hours) ? fixed(point.meeting_hours / actors) : null,
-      focus_time: actors > 0 && Number.isFinite(point.focus_time) ? fixed(point.focus_time / actors) : null };
+    const local = actual.get(sample);
+    const actors = local ? local.calendarContributors : countActors(sample, 'meeting');
+    const messaging = local ? local.messagingContributors : countActors(sample, 'message');
+    const safePoint = protectTrendSources(point, actors, messaging, floor);
+    return { ...safePoint, representedCalendarActors: actors >= floor ? actors : null,
+      meeting_hours: Number.isFinite(safePoint.meeting_hours) ? fixed(safePoint.meeting_hours / actors) : null,
+      focus_time: Number.isFinite(safePoint.focus_time) ? fixed(safePoint.focus_time / actors) : null };
   };
   org.weekly = org.weekly.map(normalise);
   org.daily = org.daily.map(normalise);
@@ -305,7 +325,6 @@ export async function getReportTrendSeries(orgId, now = new Date(), { includeTea
     .sort((a, b) => Number(b.sustained) - Number(a.sustained) || Math.abs(b.deltaPct) - Math.abs(a.deltaPct));
   org.method += ' Participant-hours and calendar-availability hours are divided by distinct represented calendar actors in each same seven-day window. Legacy and corrected calculation versions are never mixed.';
   if (!includeTeams) return { ...org, annotations: buildTimelineAnnotations({ contexts, now }), teams: [] };
-  const floor = Math.max(10, Number(minimumGroupSize) || 10);
   // The unique-person denominator must use the SAME rolling seven days as
   // the sampled metric; grouping on calendar Mon–Sun would be wrong for a
   // Wednesday or Friday source snapshot.

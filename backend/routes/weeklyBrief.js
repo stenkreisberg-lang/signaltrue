@@ -1,3 +1,5 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
+import { resolveMinimumTeamSize } from '../utils/privacyGate.js';
 import SavedBrief from '../models/workPatternBrief28.js';
 import {previewRollingBrief} from '../services/workPatternBrief28.js';
 import {inspectReportReadiness} from '../services/reportReadiness.js';
@@ -132,7 +134,7 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
       +completedReportingWeek(new Date(),org.settings?.timezone || 'UTC').periodEnd;
     // A separate read-only view anchored to an already authorised issue.
     // Never reinterpret older reports using the current employee directory.
-    const minimum=Math.max(10,Number(org.settings?.minTeamSize)||10);
+    const minimum=reportingMinimum(org.settings?.minTeamSize);
     const archiveRestricted = currentPeriod && !preview && !req.query.format &&
       publishable(report,minimum).privacyRestricted === true;
     if (!activity && archiveRestricted) {
@@ -209,7 +211,7 @@ router.get('/trends', requireRoles(DASHBOARD_ROLES), requireOrgContext, async (r
     const snapshot = await getLatestWeeklyBriefSnapshot(req.user.orgId);
     const trends = await getReportTrendSeries(req.user.orgId, new Date(), {
       includeTeams: true,
-      minimumGroupSize: Math.max(10, Number(snapshot?.coverage?.minimumTeamSize) || 2),
+      minimumGroupSize: await resolveMinimumTeamSize(req.user.orgId),
     });
     const availability = Object.fromEntries((snapshot?.metrics || []).map(m => [
       m.key, {
@@ -392,7 +394,7 @@ router.post('/action-reviews', requireHROrAdmin, requireOrgContext, async (req, 
       return res.status(400).json({ message: 'Täida tegevus, vastutaja, hüpotees ja kontrollikriteerium.' });
     }
     const trends = await getReportTrendSeries(req.user.orgId, new Date(), {
-      includeTeams: true, minimumGroupSize: 2,
+      includeTeams: true, minimumGroupSize: await resolveMinimumTeamSize(req.user.orgId),
     });
     const team = (trends.teams || []).find(item => item.id === String(teamId));
     const observation = pickTeamMeasurement(team, metricKey);
@@ -430,7 +432,7 @@ router.post('/action-reviews/:id/review', requireHROrAdmin, requireOrgContext, a
       return res.status(409).json({ message: 'Kokkulepitud kontrollkuupäev ei ole veel saabunud.' });
     }
     const trends = await getReportTrendSeries(req.user.orgId, new Date(), {
-      includeTeams: true, minimumGroupSize: 2,
+      includeTeams: true, minimumGroupSize: await resolveMinimumTeamSize(req.user.orgId),
     });
     const team = (trends.teams || []).find(item => item.id === String(record.teamId));
     const evidence = evaluateFollowUpMeasurement(record, team);

@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { calendar } from './v5/metrics.js';
 import { concentrated } from './v5/policy.js';
 import {workloadRoster} from './workloadRoster.js';
@@ -26,7 +27,7 @@ export async function pilotWorkloadConfig(orgId) {
   if (!org) return null;
   return {
     executiveUserId: asId(org.settings?.pilotWorkload?.executiveUserId),
-    minimum: Math.max(10, Number(org.settings?.minTeamSize) || 2),
+    minimum: reportingMinimum(org.settings?.minTeamSize),
     workdayStart: org.settings?.workdayStart || '09:00',
     workdayEnd: org.settings?.workdayEnd || '17:00',
     timezone: org.settings?.timezone || 'UTC',
@@ -106,7 +107,8 @@ const summarize = (actorData, ids, minimum, guardIds = ids) =>
       const guard = guardIds.map((id) => read(actorData.get(id))).filter(Number.isFinite);
       return [
         key,
-        values.length >= minimum && guard.length >= minimum && (minimum < 10 || !concentrated(values))
+        values.length >= minimum && guard.length >= minimum &&
+          (values.length < 5 || !concentrated(values))
           ? round(values.reduce((a, b) => a + b, 0) / values.length)
           : null,
       ];
@@ -114,11 +116,12 @@ const summarize = (actorData, ids, minimum, guardIds = ids) =>
   );
 
 function managerGroups({ people, managerIds, teamId, viewerId, minimum }) {
+  minimum = reportingMinimum(minimum);
   const own = asId(viewerId);
-  const team = people
+  const team = [...new Set(people
     .filter((p) => asId(p.teamId) === asId(teamId))
     .map((p) => asId(p._id))
-    .filter((id) => id !== own && !managerIds.has(id));
+    .filter((id) => id && id !== own && !managerIds.has(id)))];
   // The viewer never counts toward the privacy floor for their colleagues.
   return {
     team: { ids: team, minimum },
@@ -128,6 +131,7 @@ function managerGroups({ people, managerIds, teamId, viewerId, minimum }) {
 }
 
 function executiveGroups({ people, managerIds, minimum }) {
+  minimum = reportingMinimum(minimum);
   const all = [...new Set(people.map((p) => asId(p._id)))];
   const managers = all.filter((id) => managerIds.has(id));
   const others = all.filter((id) => !managerIds.has(id));

@@ -100,7 +100,7 @@ describe('directory-synced manager onboarding', () => {
   });
   const listing = await request(app).get('/api/manager-intelligence/admin/directory')
     .set(bearer(hr)).expect(200);
-  expect(listing.body).toMatchObject({ minimum: 10, locale: 'en' });
+  expect(listing.body).toMatchObject({ minimum: 2, locale: 'en' });
   expect(listing.body.users.find(u => u.id === pending.id)?.accountStatus).toBe('pending');
   const approved = await request(app).post('/api/manager-intelligence/admin/assignments')
     .set(bearer(hr)).send({ managerUserId: pending.id, teamId: team.id, weeklyEmailEnabled: false }).expect(201);
@@ -207,13 +207,13 @@ describe('opt-in pilot workload views', () => {
   const deptResult=await request(app).get(deptPath).set(bearer(manager)).expect(200);
   expect(deptResult.headers['cache-control']).toMatch(/no-store/);
   expect(deptResult.body).toMatchObject({
-    team:{meetingHours:null,messages:null},
+    team:{meetingHours:2,messages:null},
   });
   expect(deptResult.body.weeks).toHaveLength(4);
   expect(deptResult.body.weeks.at(-1)).toMatchObject({
     start: deptResult.body.periodStart, end: deptResult.body.periodEnd,
-    groups: {team:{meetingHours:null,messages:null}},
-    comparisons:{team:{meetingHours:'unavailable',messages:'unavailable'}},
+    groups: {team:{meetingHours:2,messages:null}},
+    comparisons:{team:{meetingHours:'no_baseline',messages:'unavailable'}},
   });
   const serializedWorkload=JSON.stringify(deptResult.body);
   for(const person of [manager,second,analyst,analyst2,executive,outsider]) {
@@ -226,7 +226,7 @@ describe('opt-in pilot workload views', () => {
   const supportSession=jwt.sign({userId:executive.id,orgId:org.id,impersonatedBy:manager.id},SECRET);
   await request(app).get(execPath).set({Authorization:'Bearer '+supportSession}).expect(403);
   const leadership=await request(app).get(execPath).set(bearer(executive)).expect(200);
-  expect(leadership.body).toMatchObject({company:{meetingHours:null}});
+  expect(leadership.body).toMatchObject({company:{meetingHours:3.6}});
   expect(leadership.body.personal).toBeUndefined();
   expect(leadership.body.weeks).toHaveLength(4);
   expect(leadership.body.weeks.at(-1).groups).toEqual({company:leadership.body.company});
@@ -236,7 +236,7 @@ describe('opt-in pilot workload views', () => {
       eventType:'message',source:'microsoft-teams',externalId:'chat-'+person.id,timestamp});
   }
   const extended=await request(app).get(deptPath).set(bearer(manager)).expect(200);
-  expect(extended.body.activity).toBeUndefined();
+  expect(extended.body.activity.metrics.find(m=>m.key==='teams_sent').current).toBe(2);
   expect(JSON.stringify(extended.body)).not.toContain(analyst.id);
   await User.updateOne({_id:analyst2._id},{$set:{accountStatus:'inactive'}});
   const masked=await request(app).get(deptPath).set(bearer(manager)).expect(200);

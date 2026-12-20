@@ -71,8 +71,8 @@ export default function Methodology() {
       <h2>{t('Access and your choices', 'Ligipääs ja sinu õigused')}</h2>
       <p>
         {t(
-          'Managers can see their authorised teams. HR and leadership see approved groups. The default minimum is ten contributors. A documented privacy review is required for exceptions, with an absolute minimum of five. We suppress concentrated cells and avoid overlapping views. These safeguards cannot guarantee anonymity.',
-          'Juht näeb talle määratud tiime. Personalijuht ja juhtkond näevad heakskiidetud rühmi. Vaikimisi on alampiir kümme inimest. Erand vajab dokumenteeritud privaatsushinnangut ja piir on alati vähemalt viis. Peidame liiga ühe inimese keskseid tulemusi ja väldime kattuvaid vaateid. Need meetmed ei taga anonüümsust.'
+          'Managers can see their authorised teams. HR and leadership see approved groups. Each metric requires at least two distinct contributors. Organisations can set a higher minimum. We avoid overlapping views. In small groups, someone who knows their own activity may still infer another person’s activity.',
+          'Juht näeb talle määratud tiime. Personalijuht ja juhtkond näevad heakskiidetud rühmi. Iga mõõdiku jaoks on vaja vähemalt kahe eri inimese andmeid. Organisatsioon võib määrata kõrgema alampiiri. Väldime kattuvaid vaateid. Väikeses rühmas võib inimene enda andmeid teades siiski järeldada, mida tegi teine inimene.'
         )}
       </p>
       <p>

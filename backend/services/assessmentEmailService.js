@@ -545,7 +545,7 @@ export async function sendAssessmentResultsEmail(email, result, inputs) {
       
       <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
         <p style="margin: 0; color: #94a3b8; font-size: 12px;">
-          🔒 Privacy-first: Metadata only • No message content • Team-level insights (min 5 people)
+          🔒 Privacy-first: Metadata only • No message content • Team-level insights (at least two contributors)
         </p>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { reportingMinimum } from '../utils/reportingMinimum.js';
 import express from 'express';
 import User from '../models/user.js';
 import WorkEvent from '../models/workEvent.js';
@@ -260,7 +261,7 @@ router.delete(
       await User.findByIdAndDelete(user._id);
 
       const org = await Organization.findById(user.orgId).select('settings.minTeamSize').lean();
-      const minTeamSize = Math.max(10, Number(org?.settings?.minTeamSize) || 2);
+      const minTeamSize = reportingMinimum(org?.settings?.minTeamSize);
       await refreshTeamSizes(user.orgId, minTeamSize);
 
       res.json({
