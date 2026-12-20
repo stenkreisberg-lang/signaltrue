@@ -101,7 +101,7 @@ SignalTrue is designed to NEVER access or process:
 
 ## Minimum Aggregation Requirements
 
-- All analysis requires minimum 5 people in a group
+- Each metric requires at least two distinct contributors in the same group and reporting period. Organizations can set a higher minimum.
 - No individual-level data is ever stored or computed
 - Metrics are always team aggregates
 - No way to "drill down" to individual behavior

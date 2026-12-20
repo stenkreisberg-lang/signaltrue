@@ -181,7 +181,7 @@ export function protectTrendSources(point, calendar, messaging, minimum) {
 
 export function buildEligibleTeamTrends({ records, teams, activeMemberCounts, actorsByWeek,
   calendarActorsByWeek = null, messagingActorsByWeek = null,
-  minimumGroupSize = 2, now = new Date(), anchorDay = 0 }) {
+  minimumGroupSize, now = new Date(), anchorDay = 0 }) {
   const floor = reportingMinimum(minimumGroupSize);
   const allRecords = normalizeRecords(records).filter(r => r.teamId && !r.userId);
   const results = [];

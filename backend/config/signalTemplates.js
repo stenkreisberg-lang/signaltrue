@@ -457,7 +457,7 @@ export const SIGNAL_TEMPLATES = {
     description: 'Detect participation imbalance as an early disengagement hint',
 
     config: {
-      MIN_ACTIVE_USERS: 8, // Minimum for distribution signals
+      MIN_ACTIVE_USERS: MIN_CONTRIBUTORS, // Minimum for distribution signals
       MIN_MESSAGES: 500, // Minimum messages per week
     },
 

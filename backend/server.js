@@ -243,7 +243,7 @@ async function main() {
         console.log('✅ MongoDB connected');
         await repairTehnopolCanonicalOrganization();
         // Recompute existing team eligibility. Teams of two may have been
-        // incorrectly marked analyticsEnabled=false by the old eight-person floor.
+        // marked ineligible by the previous reporting minimum.
         await refreshTeamSizes(TEHNOPOL_CANONICAL_ORG_ID, MIN_CONTRIBUTORS);
         // HR-approved manager scopes are prepared as pending only.
         // No invitations, access grants, exports or customer emails.

@@ -154,7 +154,7 @@ export function buildRollingActorCohorts({ grouped = [], activeIds, teamId,
   return result;
 }
 
-export async function getScopedTeamMeasurements({ orgId, team, now = new Date(), minimum = 2, forReview = false, locale = 'en' }) {
+export async function getScopedTeamMeasurements({ orgId, team, now = new Date(), minimum, forReview = false, locale = 'en' }) {
   const floor = reportingMinimum(minimum);
   const teamId = team._id;
   const start = new Date(utcMonday(now).getTime() - 27 * 7 * DAY);

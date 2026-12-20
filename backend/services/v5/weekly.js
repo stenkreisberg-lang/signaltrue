@@ -206,7 +206,7 @@ export async function processWeek(orgId, now = new Date()) {
   const options = policy(orgId);
   if (!options) return;
   const org = await Organization.findOne({ _id: orgId, ...ACTIVE_ORG_FILTER })
-    .select(pilotDirectoryFields + ' settings.minTeamSize ' + mailOrgFields)
+    .select(pilotDirectoryFields + ' ' + mailOrgFields)
     .lean();
   if (!org || !usesDirectory(org) || !org.settings?.timezone) return;
   options.floor = reportingMinimum(options.floor, org.settings.minTeamSize);

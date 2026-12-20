@@ -81,10 +81,9 @@ This document explicitly states what SignalTrue does not do. This is critical fo
 
 ### We ALWAYS aggregate to team level
 
-- Minimum 5 people per analysis group
-- No way to identify individuals
-- No "drill down" to person level
-- Statistical anonymity guaranteed
+- Each metric requires at least two distinct contributors. Organizations can set a higher minimum.
+- Team reports have no person-level drill-down.
+- In small groups, an aggregate can still reveal someone’s activity.
 
 ### We NEVER expose individual data
 
@@ -137,7 +136,7 @@ SignalTrue commits to never:
 4. Use data for model training
 5. Share data with unauthorized parties
 6. Expose individual-level data
-7. Violate the team minimum (5 people)
+7. Publish a team metric with fewer than two contributors
 8. Misrepresent our capabilities
 
 If we ever discover a bug or behavior that violates these principles, we commit to:

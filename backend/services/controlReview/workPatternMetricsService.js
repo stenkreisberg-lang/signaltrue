@@ -168,6 +168,7 @@ export async function resolveReportingGroup({
   periodEnd,
   minGroupSize,
 }) {
+  minGroupSize = reportingMinimum(minGroupSize);
   const own = await getTeamMembership({ tenantId, teamId, periodStart, periodEnd });
   if (own.length >= minGroupSize) {
     return { scope: 'TEAM', teamIds: [teamId], members: own, aggregatedFrom: null };

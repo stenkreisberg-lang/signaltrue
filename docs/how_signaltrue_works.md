@@ -36,7 +36,7 @@ We extract **only metadata**, which includes:
 
 All data is immediately aggregated to the team level:
 
-- Minimum team size: 5 people
+- Each metric requires at least two distinct contributors. Organizations can set a higher minimum.
 - No individual metrics are stored or calculated
 - Patterns are computed across the entire group
 - Results cannot be traced back to any individual
@@ -87,7 +87,7 @@ Traditional monitoring tools track individual behavior and create surveillance d
 | Traditional Monitoring | SignalTrue |
 |----------------------|------------|
 | Reads message content | Only metadata, never content |
-| Individual tracking | Team-level only (min 5 people) |
+| Individual tracking | Team-level only (at least two contributors per metric) |
 | Performance scoring | No individual scores |
 | Surveillance mindset | Organizational health focus |
 | Creates distrust | Builds trust through transparency |

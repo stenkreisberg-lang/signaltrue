@@ -22,7 +22,7 @@ Passive, metadata-only detection of team work-pattern strain risk, grounded in J
 - **Alert evaluation**: 5 alert types on-demand — `rising_strain`, `critical_driver`, `fast_drift`, `silent_withdrawal`, `recovery_collapse`
 - **LLM explanations**: `gpt-4o-mini` narrative, temperature 0.3, with deterministic rule-based fallback
 - **Weekly email digest**: Inline HTML template — score bars, urgent actions banner, CTA, privacy footer. Graceful no-op if SMTP unconfigured.
-- **Privacy gates**: 8-person team minimum; per-metric 5-contributor minimum; 40% concentration detection; suppression if gates fail
+- **Privacy gates**: At least two distinct contributors per metric, subject to a higher configured minimum and source coverage checks.
 - **Frontend**: `EngagementStrainDashboard` tile on Overview + ExecutiveSummary; full detail page at `/app/engagement-strain/:teamId` with score gauge, 12-week sparkline, subscore bars, pattern cards, action cards, alert banners
 - **API**: `GET /api/engagement-strain/summary/:orgId`, `/team/:teamId`, `/team/:teamId/drivers`, `/team/:teamId/history`, `POST /api/engagement-strain/report`
 - **Scoring version**: `2.0.0` — stored per record for auditability

@@ -44,8 +44,8 @@ Detected by cross-signal logic when multiple subscores confirm the same root cau
 - Weekly HTML email digest automatically dispatched every Monday
 
 ### Privacy Gates
-- Team minimum: 8 members
-- Per-metric minimum: 5 contributors
+- Team minimum of two members
+- At least two distinct contributors per metric
 - 40% concentration detection (single-person dominating a metric)
 - Full suppression if gates fail — no partial data returned
 
@@ -150,7 +150,7 @@ Custom thresholds per team, not industry averages.
 ## 5. Privacy-First by Default
 
 ### Team-Level Aggregation
-- **Minimum team size**: 5 people (configurable up to 8-10 for extra privacy)
+- **Minimum team size** of two people. Organizations can set a higher minimum.
 - **No individual dashboards**: Signals are team-level only
 - **No per-person metrics**: Ever
 

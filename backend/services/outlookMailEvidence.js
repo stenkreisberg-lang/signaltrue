@@ -62,7 +62,7 @@ function firstReplies(events) {
   return [...earliest.values()];
 }
 
-export function mailEvidence({ events, cursors, weeks, minimum = 2, schedule = {}, population }) {
+export function mailEvidence({ events, cursors, weeks, minimum, schedule = {}, population }) {
   minimum = reportingMinimum(minimum);
   const weekend = new Intl.DateTimeFormat('en-GB', {
     timeZone: schedule.timezone || 'UTC',

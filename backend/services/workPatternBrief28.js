@@ -420,7 +420,8 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
 // This summary is also used in authorised manager and executive views. Do not
 // serialize identities, coverage signatures, or calendar diagnostics.
 export function activitySummary(weeks, events, memberIds, schedule, minimum) {
-  const members = new Set(memberIds.map(id));
+  minimum = reportingMinimum(minimum);
+  const members = new Set(memberIds.map(id).filter(Boolean));
   if (members.size < minimum || weeks.length < 4) return null;
   const series = buildRollingWorkPatternSeries({
     weeks,
@@ -448,7 +449,7 @@ export function activitySummary(weeks, events, memberIds, schedule, minimum) {
 
 export async function readScopeActivity(
   orgId,
-  { teamId, now = new Date(), minimum = 2, weeks } = {}
+  { teamId, now = new Date(), minimum, weeks } = {}
 ) {
   try {
     const org = await rollingBriefOrg(orgId);

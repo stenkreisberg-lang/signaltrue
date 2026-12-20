@@ -1,7 +1,12 @@
 import { describe, expect, test } from '@jest/globals';
-import { determineSeverity } from '../config/signalTemplates.js';
+import { determineSeverity, MIN_GROUP_SIZE, SIGNAL_TEMPLATES } from '../config/signalTemplates.js';
 
 describe('signal threshold evaluation', () => {
+  test('distribution and group thresholds both start at two contributors', () => {
+    expect(MIN_GROUP_SIZE).toBe(2);
+    expect(SIGNAL_TEMPLATES.engagement_asymmetry.config.MIN_ACTIVE_USERS).toBe(2);
+  });
+
   test('evaluates OR conditions and sustained weeks', () => {
     expect(
       determineSeverity(

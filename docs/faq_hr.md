@@ -13,7 +13,7 @@ SignalTrue is fundamentally different from monitoring tools:
 | Monitoring Software | SignalTrue |
 |-------------------|------------|
 | Reads message content | Never reads content |
-| Tracks individuals | Team-level only (min 5 people) |
+| Tracks individuals | Team-level only (at least two contributors per metric) |
 | Creates surveillance | No surveillance |
 | Performance scores | No individual scores |
 | Erodes trust | Builds trust through transparency |
@@ -24,7 +24,7 @@ SignalTrue is fundamentally different from monitoring tools:
 
 ### Can managers see individual employee activity?
 
-**No.** All SignalTrue data is aggregated at the team level with a minimum of 5 people. There is no way to view individual activity or "drill down" to specific employees.
+Managers see team results with at least two distinct contributors per metric. There is no individual drill-down. In a group of two, someone who knows their own contribution may infer the other person’s activity.
 
 ## Privacy and Trust
 
@@ -35,7 +35,7 @@ We recommend transparent communication:
 - "We're using SignalTrue to understand team health at the group level"
 - "It only looks at patterns like meeting load and collaboration frequency"
 - "It never reads messages or tracks individual activity"
-- "Minimum 5 people per group means no individual identification"
+- "Each metric needs at least two contributors. Small groups can still reveal individual activity."
 
 ### Will employees feel surveilled?
 
@@ -54,7 +54,7 @@ In most jurisdictions, SignalTrue does not require works council approval becaus
 
 - It's not a monitoring tool
 - No individual data is processed
-- Team-level aggregation (min 5 people)
+- Team-level aggregation (at least two contributors per metric)
 - No surveillance capabilities
 
 However, we recommend consulting with your legal team and being transparent with employee representatives.

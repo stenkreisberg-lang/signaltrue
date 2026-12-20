@@ -86,7 +86,7 @@ router.get('/explainer/:orgSlug', async (req, res) => {
         howWeProtect: [
           `All data reported at team level (organization minimum: ${minimumTeamSize})`,
           minimumTeamSize < 3
-            ? 'Small-team reporting is enabled by the organization and may allow team results to be inferred'
+            ? 'With two contributors, someone who knows their own activity may infer the other person’s activity'
             : 'Team-size thresholds reduce the risk of individual inference',
           'GDPR compliant data handling and storage',
           'OAuth-only access (read-only permissions)',
