@@ -75,6 +75,16 @@ export async function readDirectory(token) {
     token
   );
 }
+// Collection and weekly coverage must use the same team eligibility rules.
+// Intersect any requested team with this tenant's active, enabled teams.
+export const mailTeamIds = (orgId, teamId) =>
+  Team.distinct('_id', {
+    orgId,
+    ...(teamId ? { _id: teamId } : {}),
+    isActive: { $ne: false },
+    analyticsEnabled: { $ne: false },
+  });
+
 export async function syncMailOrg(
   org,
   now = new Date(),
@@ -102,15 +112,7 @@ export async function syncMailOrg(
   })
     .select('_id teamId accountStatus email firstName lastName name externalIds.microsoftUserId')
     .lean();
-  const activeTeams = new Set(
-    (
-      await Team.distinct('_id', {
-        orgId,
-        isActive: { $ne: false },
-        analyticsEnabled: { $ne: false },
-      })
-    ).map(String)
-  );
+  const activeTeams = new Set((await mailTeamIds(orgId)).map(String));
   const candidates = eligibleMailboxes(users, await directory(token), org.domain).filter((c) =>
     activeTeams.has(String(c.user.teamId))
   );

@@ -4,7 +4,7 @@ import { MailCursor, MailItem } from '../models/outlookMail.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
 import Team from '../models/team.js';
-import { mailboxId, mailOrgFields } from './outlookMailSync.js';
+import { mailboxId, mailOrgFields, mailTeamIds } from './outlookMailSync.js';
 import { hash, mailActivation } from './outlookMailboxMetadata.js';
 import { isOutsideWorkingHours } from './integrationMetricsService.js';
 import { completedReportingWeek, rollingReportingWeeks } from '../utils/reportingPeriods.js';
@@ -227,9 +227,13 @@ export async function readMailSeries(
           'structure.verifiedAt': { $ne: null },
         })
       : [];
+    // Never use the number of successful requests as the denominator.
+    // A missing eligible mailbox still withholds the entire week's totals.
+    const teams = await mailTeamIds(orgId, teamId);
+    if (!teams.length) return [];
     const users = await User.find({
       orgId,
-      ...(teamId ? { teamId } : {}),
+      teamId: { $in: teams },
       accountStatus: { $in: ['active', 'pending'] },
       'externalIds.microsoftUserId': { $ne: null },
       _id: { $nin: managers, ...(memberIds ? { $in: memberIds } : {}) },
