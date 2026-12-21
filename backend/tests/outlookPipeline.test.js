@@ -143,6 +143,24 @@ test('synthetic Graph to Mongo to team and weekly HTML without dispatch, preserv
     await WorkloadDirectory.updateOne({ _id: orgId }, { $set: checkDisabled });
     expect(await verifiedActors(org)).toHaveLength(1);
     expect(await User.countDocuments({ orgId, accountStatus: 'pending' })).toBe(2);
+    // An analytics-disabled team is outside mail scope. A missing mailbox in
+    // an enabled team must still block the organisation total.
+    const outside = await Team.create({ orgId, name:'Out of scope', analyticsEnabled:false });
+    await User.create({
+      orgId, name:'Taylor Example', email:'taylor.example@company.test',
+      accountStatus:'pending', teamId:outside._id,
+      externalIds:{ microsoftUserId:'id2' }, role:'team_member'
+    });
+    const covered = await readMailSeries(orgId, { now });
+    expect(covered.find(m => m.key === 'email_sent')).toMatchObject({population:2,current:2});
+    expect(await readMailSeries(orgId, { teamId: outside._id, now })).toEqual([]);
+    await Team.updateOne({ _id:outside._id }, { $set:{ analyticsEnabled:true } });
+    expect(await readMailSeries(orgId, { now })).toEqual([]);
+    await Team.updateOne({ _id:outside._id }, { $set:{ isActive:false } });
+    expect((await readMailSeries(orgId,{now}))[0].population).toBe(2);
+    await Team.updateOne({ _id:team._id }, { $set:{ analyticsEnabled:false } });
+    expect(await readMailSeries(orgId,{teamId:team._id,now})).toEqual([]);
+    await Team.updateOne({ _id:team._id }, { $set:{ analyticsEnabled:true } });
     const cursor = await MailCursor.findOne().lean();
     await syncMailOrg(org, new Date(+now + 10000), {
       ...api,
