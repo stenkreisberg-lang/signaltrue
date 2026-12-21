@@ -217,6 +217,17 @@ test('one archived report is used by delivery and UI, while a different tenant c
   expect(details.body.report.groups[0].metrics.map((m) => m.key)).toContain('back_to_back');
   expect(await SavedBrief.findById(issue.id).lean()).toEqual(original);
   expect(await SavedBrief.countDocuments()).toBe(count + 1);
+  // A current pre-upgrade issue with a proven privacy floor gets the fresh
+  // breakdown on the dashboard only. Explicit links retain the old numbers.
+  await SavedBrief.updateOne({ _id: issue._id }, { $set: { 'payload.groups.0.protectedMinimum': 2 } });
+  const archived = await SavedBrief.findById(issue.id).lean();
+  const latest = await request(app).get('/api/weekly-brief/work-patterns-28').set(bearer(alice)).expect(200);
+  expect(latest.body).toMatchObject({ activity: true, archiveRestricted: false, report: { id: issue.id } });
+  expect(latest.body.report.groups[0].comparison).toBeDefined();
+  const linked = await request(app).get(activityPath.split('&')[0]).set(bearer(alice)).expect(200);
+  expect(linked.body.activity).toBe(false);
+  expect(linked.body.report.groups[0].comparison).toBeUndefined();
+  expect(await SavedBrief.findById(issue.id).lean()).toEqual(archived);
   await User.updateOne({ _id: master._id }, { $set: { isMasterAdmin: false } });
   await request(app).get(path).set(bearer(alice, claim)).expect(403);
   await request(app).get(path).set(globalAuth).expect(403);

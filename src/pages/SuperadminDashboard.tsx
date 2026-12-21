@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
+import { getAuthenticatedContext } from '../utils/authContext';
 
 interface Organization {
   id: string;
@@ -69,8 +70,8 @@ const SuperadminDashboard: React.FC = () => {
 
   const checkAccess = useCallback(async () => {
     try {
-      const userStr = localStorage.getItem('user');
-      const user = userStr ? JSON.parse(userStr) : null;
+      // Returning from an organisation clears the impersonated identity.
+      const { user } = await getAuthenticatedContext();
 
       if (user?.role !== 'master_admin') {
         setError('Access denied. Superadmin role required.');
@@ -78,6 +79,7 @@ const SuperadminDashboard: React.FC = () => {
       }
       return true;
     } catch {
+      setError('Unable to verify your account. Sign in again.');
       return false;
     }
   }, []);

@@ -158,19 +158,32 @@ export function describeWorkPatternDecision(group, locale) {
     };
   }
   const transitions = comparableMetric('back_to_back');
+  const moreShortGaps =
+    transitions &&
+    transitions.current - transitions.previous >= Math.max(2, transitions.previous * 0.1);
+  // A substantial drop in hours can hide a schedule that is still fragmented.
+  // Never interpret a missing count, or a single remaining transition, as a pattern.
+  const steadyShortGaps =
+    transitions &&
+    transitions.previous >= 10 &&
+    Math.abs(transitions.current - transitions.previous) < transitions.previous * 0.1;
   if (
     meeting &&
-    meeting.previous - meeting.current >= 1 &&
-    transitions &&
-    transitions.current - transitions.previous >= Math.max(2, transitions.previous * 0.1)
+    meeting.previous - meeting.current >= thresholds.meeting_hours &&
+    (moreShortGaps || steadyShortGaps)
   ) {
     return {
       kind: 'back_to_back',
       metricKey: 'back_to_back',
-      headline: t(
-        'Koosolekutele kulus vähem kalendriaega, kuid neid oli sagedamini järjest',
-        'Fewer meeting hours, more back-to-back meetings'
-      ),
+      headline: steadyShortGaps
+        ? t(
+            'Koosolekuaeg vähenes, kuid lühikesi pause oli peaaegu sama palju',
+            'Meeting hours fell, yet back-to-back meetings barely changed'
+          )
+        : t(
+            'Koosolekutele kulus vähem kalendriaega, kuid neid oli sagedamini järjest',
+            'Fewer meeting hours, more back-to-back meetings'
+          ),
       evidence:
         t('Koosolekud inimese kohta ', 'Meetings per person ') +
         fmt(meeting.previous, 'h') +
@@ -180,13 +193,18 @@ export function describeWorkPatternDecision(group, locale) {
         transitions.previous +
         ' → ' +
         transitions.current,
-      meaning: t(
-        'Kas ühelt kohtumiselt teisele liikudes jäi aega märkmete tegemiseks?',
-        'Did people have time to make notes before the next meeting?'
-      ),
+      meaning: steadyShortGaps
+        ? t(
+            'Kuigi koosolekud võtsid vähem aega, jäi peaaegu sama sageli järgmise kohtumiseni kuni viis minutit.',
+            'People still had five minutes or less between meetings almost as often as last week.'
+          )
+        : t(
+            'Kas ühelt kohtumiselt teisele liikudes jäi aega märkmete tegemiseks?',
+            'Did people have time to make notes before the next meeting?'
+          ),
       action: t(
-        'Tiimijuht lõpetab ühe korduva koosoleku kümme minutit varem, et järgmise kohtumiseni jääks paus.',
-        'The team lead ends one recurring meeting ten minutes earlier to leave a break before the next.'
+        'Tiimijuht valib sel nädalal kaks järjestikust koosolekut ja märgib kalendris esimese lõpu kümme minutit varasemaks.',
+        'This week, the team lead picks two back-to-back meetings and moves the first meeting’s end time ten minutes earlier in the calendar.'
       ),
     };
   }

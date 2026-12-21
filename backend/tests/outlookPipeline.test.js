@@ -99,6 +99,12 @@ test('synthetic Graph to Mongo to team and weekly HTML without dispatch, preserv
     };
     delete process.env.OUTLOOK_MAIL_METADATA_ORG_IDS;
     expect((await syncMailOrg(org, now, api)).status).toBe('disabled');
+    process.env.OUTLOOK_MAIL_METADATA_ORG_IDS = orgId + ':tenant:probe';
+    const probe = jest.fn(async () => true);
+    expect(await syncMailOrg(org, now, { ...api, pages: probe })).toEqual({status: 'probe_ok'});
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(await MailItem.countDocuments()).toBe(0);
+    expect(await MailCursor.countDocuments()).toBe(0);
     process.env.OUTLOOK_MAIL_METADATA_ORG_IDS = orgId + ':tenant:90';
     for (let i = 0; i < 6; i++)
       expect(await syncMailOrg(org, new Date(+now + i * 1000), api)).toMatchObject({

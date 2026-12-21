@@ -3,11 +3,12 @@ import {
   canCollectOutlookMail,
   applicationRoles,
   mailActivation,
+  approvedMailScope,
   eligibleMailboxes,
   graphPages,
   collectOutlookMailboxMetadata,
 } from '../services/outlookMailboxMetadata.js';
-import { mailWindows } from '../services/outlookMailSync.js';
+import { firstMailWindows, mailWindows, probeMailbox } from '../services/outlookMailSync.js';
 import { mailEvidence } from '../services/outlookMailEvidence.js';
 import { computeMeetingMetrics } from '../services/integrationMetricsService.js';
 import { sendWeeklyWithRetry } from '../services/weeklyProviderRetry.js';
@@ -341,4 +342,43 @@ test('only first direct replies to an unambiguous parent qualify, including acro
       )
     ).current
   ).toBeNull();
+});
+
+test('tenant-scoped preflight cannot start collection and discards the first Graph page', async () => {
+  expect(approvedMailScope(org, 'org:tenant:probe')).toBe('probe');
+  expect(mailActivation(org, 'org:tenant:probe')).toBe(0);
+  expect(approvedMailScope(org, 'org:different:probe')).toBe(0);
+  expect(mailActivation(org, 'org:tenant:probe,org:tenant:28')).toBe(0);
+  const request = jest.fn(async () => ({
+    ok: true,
+    json: async () => ({ value: [{ sentDateTime: 'private' }], '@odata.nextLink': 'ignored' }),
+  }));
+  const probe = await probeMailbox(user, until, 'stub', (url, token, options) =>
+    graphPages(url, token, { ...options, request })
+  );
+  expect(probe).toEqual({ status: 'probe_ok' });
+  expect(request).toHaveBeenCalledTimes(1);
+  const url = new URL(request.mock.calls[0][0]);
+  expect(url.searchParams.get('$select')).toBe('sentDateTime');
+  expect(url.searchParams.get('$top')).toBe('1');
+  expect(url.searchParams.get('$filter')).toContain('2026-12-12T22:00:00.000Z');
+  expect(
+    await probeMailbox(user, until, 'stub', async () => {
+      throw Object.assign(new Error('private'), { status: 403 });
+    })
+  ).toEqual({ status: 'probe_failed', code: 403 });
+});
+
+test('first sync covers a full local week in bounded chunks and respects shorter retention', () => {
+  const now = new Date('2026-12-21T11:00:00Z');
+  const first = firstMailWindows(now, 28, 'Europe/Tallinn');
+  expect(first.from.toISOString()).toBe('2026-12-13T22:00:00.000Z');
+  expect(first.until).toEqual(now);
+  expect(first.ranges[0][1]).toBe(+now);
+  expect(first.ranges.at(-1)[0]).toBe(+first.from);
+  first.ranges.forEach(([a, b], i) => {
+    expect(b - a).toBeLessThanOrEqual(3 * 86400000);
+    if (i) expect(b).toBe(first.ranges[i - 1][0]);
+  });
+  expect(+firstMailWindows(now, 2, 'Europe/Tallinn').from).toBe(+now - 2 * 86400000);
 });

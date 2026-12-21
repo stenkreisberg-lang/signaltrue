@@ -64,6 +64,17 @@ export default function WeeklyComparisons({ group, t, fmt }) {
   const names = [t('Koosolekud', 'Meetings'), '<30 min', '30–59 min', '60–89 min', '90+ min'];
   return (
     <>
+      {!followUp && group.decision?.metricKey && (
+        <section className="wp28-panel">
+          <h2>{t('Eelmise nädala soovitus', 'Last week’s recommendation')}</h2>
+          <p>
+            {t(
+              'Varasema soovituse kohta pole võrreldavat tulemust. Selle nädala soovitus annab aluse järgmiseks võrdluseks.',
+              'No comparable result is available for a prior recommendation. This week’s action sets the baseline for the next report.'
+            )}
+          </p>
+        </section>
+      )}
       {followUp && (
         <section className="wp28-panel">
           <h2>{t('Eelmise nädala soovitus', 'Last week’s recommendation')}</h2>

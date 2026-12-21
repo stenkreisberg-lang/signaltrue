@@ -12,7 +12,12 @@ const norm = (x) =>
 export const MAIL_ROLE = 'Mail.ReadBasic.All';
 export const canCollectOutlookMail = (enabled, roles) =>
   enabled === true && Array.isArray(roles) && roles.includes(MAIL_ROLE);
-export function mailActivation(org, config = process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) {
+export function mailActivation(org, config) {
+  const scope = approvedMailScope(org, config);
+  return scope === 'probe' ? 0 : scope;
+}
+
+export function approvedMailScope(org, config = process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) {
   const ms = org?.integrations?.microsoft;
   // Bind each approval to the tenant, so reconnecting to another tenant never
   // transfers consent. The third field is the approved lookback, in days.
@@ -31,6 +36,8 @@ export function mailActivation(org, config = process.env.OUTLOOK_MAIL_METADATA_O
   const entries = String(config || '')
     .split(',')
     .map((s) => s.trim());
+  // A scoped access check never enables storage, reporting, or backfill.
+  if (entries.includes(pair + 'probe')) return 'probe';
   return entries.includes(pair + '90') ? 90 : entries.includes(pair + '28') ? 28 : 0;
 }
 export function applicationRoles(
@@ -112,7 +119,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function graphPages(
   initial,
   token,
-  { request = fetch, sleep = wait, maxPages = 30 } = {}
+  { request = fetch, sleep = wait, maxPages = 30, probeOnly = false } = {}
 ) {
   const first = new URL(initial),
     rows = [],
@@ -166,6 +173,7 @@ export async function graphPages(
     }
     const page = await response.json();
     if (!Array.isArray(page.value)) throw new Error('Invalid metadata response');
+    if (probeOnly) return true;
     rows.push(...page.value);
     next = page['@odata.nextLink'];
   }

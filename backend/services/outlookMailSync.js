@@ -1,3 +1,4 @@
+import { completedReportingWeek } from '../utils/reportingPeriods.js';
 import RetentionPolicy from '../models/retentionPolicy.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
@@ -11,7 +12,7 @@ import {
   eligibleMailboxes,
   graphPages,
   hash,
-  mailActivation,
+  approvedMailScope,
 } from './outlookMailboxMetadata.js';
 
 const DAY = 86400000;
@@ -35,6 +36,39 @@ export function mailWindows(cursor, now, days) {
     ranges.push([Math.max(earliest, +cursor.until - 3600000), until]);
   return { from: new Date(Math.max(earliest, from - 3 * DAY)), until: new Date(until), ranges };
 }
+// A first pass should establish the most recent report week before older
+// history. Keep every Graph request within the existing three-day page budget.
+export function firstMailWindows(now, days, timezone) {
+  const { periodStart } = completedReportingWeek(now, timezone);
+  const from = Math.max(+periodStart, +now - days * DAY);
+  const ranges = [];
+  for (let b = +now; b > from; b -= 3 * DAY) ranges.push([Math.max(from, b - 3 * DAY), b]);
+  return { ranges, from: new Date(from), until: now };
+}
+
+export async function probeMailbox(user, now, token, pages = graphPages) {
+  const msId = user.externalIds.microsoftUserId;
+  const url = new URL(
+    'https://graph.microsoft.com/v1.0/users/' + encodeURIComponent(msId) + '/messages'
+  );
+  url.searchParams.set('$select', 'sentDateTime');
+  url.searchParams.set('$top', '1');
+  url.searchParams.set(
+    '$filter',
+    'sentDateTime ge ' +
+      new Date(+now - DAY).toISOString() +
+      ' and sentDateTime lt ' +
+      now.toISOString()
+  );
+  // Neither the timestamp nor the mailbox identity leaves the check.
+  try {
+    const ok = await pages(url.href, token, { probeOnly: true });
+    return { status: ok === true ? 'probe_ok' : 'probe_unverified' };
+  } catch (error) {
+    return { status: 'probe_failed', code: Number(error.status) || 0 };
+  }
+}
+
 export async function readDirectory(token) {
   return graphPages(
     'https://graph.microsoft.com/v1.0/users?$select=id,accountEnabled,userType,employeeType,mail,userPrincipalName,proxyAddresses&$top=250',
@@ -46,7 +80,7 @@ export async function syncMailOrg(
   now = new Date(),
   { getToken = getMicrosoftAppToken, directory = readDirectory, pages = graphPages } = {}
 ) {
-  const days = mailActivation(org);
+  const days = approvedMailScope(org);
   if (!days) return { status: 'disabled' };
   const orgId = org._id,
     tenant = org.integrations.microsoft.tenantId,
@@ -54,14 +88,13 @@ export async function syncMailOrg(
   const token = await getToken(tenant);
   const roles = applicationRoles(token, tenant);
   if (!canCollectOutlookMail(true, roles) || !roles.includes('User.Read.All')) {
+    if (days === 'probe') return { status: 'missing_permission' };
     await MailCursor.updateMany(
       { orgId, tenantHash, eligible: true },
       { $set: { eligible: false } }
     );
     return { status: 'missing_permission' };
   }
-  const policy = await RetentionPolicy.findOne({ orgId }).select('rawEventRetentionDays').lean();
-  const retention = Math.min(policy?.rawEventRetentionDays || 90, days);
   const users = await User.find({
     orgId,
     accountStatus: { $in: ['active', 'pending'] },
@@ -81,6 +114,12 @@ export async function syncMailOrg(
   const candidates = eligibleMailboxes(users, await directory(token), org.domain).filter((c) =>
     activeTeams.has(String(c.user.teamId))
   );
+  if (days === 'probe') {
+    if (!candidates.length) return { status: 'probe_no_eligible_mailbox' };
+    return probeMailbox(candidates[0].user, now, token, pages);
+  }
+  const policy = await RetentionPolicy.findOne({ orgId }).select('rawEventRetentionDays').lean();
+  const retention = Math.min(policy?.rawEventRetentionDays || 90, days);
   const keys = candidates.map(({ user }) => mailboxId(org, user));
   await MailCursor.updateMany(
     { orgId, tenantHash, _id: { $nin: keys }, eligible: true },
@@ -121,7 +160,9 @@ export async function syncMailOrg(
       throw e;
     }
     try {
-      const { ranges, from, until } = mailWindows(cursor.eligible ? cursor : null, now, retention);
+      const { ranges, from, until } = cursor.eligible
+        ? mailWindows(cursor, now, retention)
+        : firstMailWindows(now, retention, org.settings?.timezone || 'UTC');
       for (const [a, b] of ranges) {
         const events = await collectOutlookMailboxMetadata({
           orgId,
