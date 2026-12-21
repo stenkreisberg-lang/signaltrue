@@ -20,7 +20,7 @@ export const workPatternLabels = {
     'Kalendrisse märgitud koosolekuaeg kasutaja kohta',
     'Scheduled meeting time per calendar contributor',
   ],
-  focus_time: ['Pikemad koosolekuteta ajad kalendris', 'Long calendar gaps between meetings'],
+  focus_time: ['Vähemalt 90-minutilised koosolekuvabad ajad', 'Meeting-free blocks of 90+ minutes'],
   after_hours: ['Tööväliste sõnumite osakaal', 'Share of after-hours messages'],
 };
 
@@ -59,7 +59,7 @@ export function describeWorkPatternDecision(group, locale) {
       ),
     };
   }
-  const comparableTeams = (key) =>
+  const comparableMetric = (key) =>
     group.metrics?.find(
       (m) =>
         m.key === key &&
@@ -67,8 +67,8 @@ export function describeWorkPatternDecision(group, locale) {
         Number.isFinite(m.previous) &&
         Number.isFinite(m.current)
     );
-  const sent = comparableTeams('teams_sent'),
-    late = comparableTeams('teams_after_hours');
+  const sent = comparableMetric('teams_sent'),
+    late = comparableMetric('teams_after_hours');
   if (
     sent &&
     late &&
@@ -84,6 +84,7 @@ export function describeWorkPatternDecision(group, locale) {
     });
     return {
       kind: 'teams_after_hours',
+      metricKey: 'teams_after_hours',
       headline: t(
         'Teamsis saadeti kokku vähem sõnumeid, aga väljaspool tööaega rohkem',
         'Fewer Teams messages overall, more after hours'
@@ -110,6 +111,85 @@ export function describeWorkPatternDecision(group, locale) {
     (m) => m.status === 'comparable' && Number.isFinite(m.current) && Number.isFinite(m.previous)
   );
   const thresholds = { meeting_hours: 1, focus_time: 0.5, after_hours: 2, email_after_hours: 2 };
+  const meeting = comparable.find((m) => m.key === 'meeting_hours');
+  const gaps = comparable.find((m) => m.key === 'focus_time');
+  const lateShare = comparable.find((m) => m.key === 'after_hours' && m.current - m.previous >= 2);
+  if (
+    meeting &&
+    gaps &&
+    gaps.previous - gaps.current >= thresholds.focus_time &&
+    Math.abs(meeting.current - meeting.previous) >= thresholds.meeting_hours
+  ) {
+    const rising = meeting.current > meeting.previous;
+    const describe = (m) => fmt(m.previous, m.unit) + ' → ' + fmt(m.current, m.unit);
+    return {
+      kind: 'focus_time',
+      metricKey: 'focus_time',
+      headline: rising
+        ? t(
+            'Koosolekud võtavad rohkem aega ja pikki vabu aegu jääb vähemaks',
+            'More meeting time and less time in long open blocks'
+          )
+        : t(
+            'Koosolekuaeg vähenes, kuid ka pikki vabu aegu jäi vähemaks',
+            'Meeting time fell, but so did time in long open blocks'
+          ),
+      evidence:
+        t('Koosolekud ', 'Meetings ') +
+        describe(meeting) +
+        t(' · 90 min ja pikemad ajad ', ' · 90+ min blocks ') +
+        describe(gaps) +
+        (lateShare
+          ? t(' · Töövälised sõnumid ', ' · After-hours share ') + describe(lateShare)
+          : ''),
+      meaning: lateShare
+        ? t(
+            'Ka tööväliste sõnumite osakaal kasvas. Küsige, kas päevased katkestused lükkasid mõne töö õhtusse.',
+            'The after-hours share also rose. Ask whether daytime interruptions pushed any work into the evening.'
+          )
+        : t(
+            'Kas koosolekud hajusid päeva peale või muutus töönädala pikkus? Kalender üksi põhjust ei näita.',
+            'Were meetings spread across the day, or was it a shorter working week? Check with the team.'
+          ),
+      action: t(
+        'Tiimijuht tõstab kaks koosolekut lähestikku, et tiimile jääks järjest vähemalt 90 minutit koosolekuvaba aega.',
+        'The team lead moves two scattered meetings into the same part of the day to protect one 90-minute block.'
+      ),
+    };
+  }
+  const transitions = comparableMetric('back_to_back');
+  if (
+    meeting &&
+    meeting.previous - meeting.current >= 1 &&
+    transitions &&
+    transitions.current - transitions.previous >= Math.max(2, transitions.previous * 0.1)
+  ) {
+    return {
+      kind: 'back_to_back',
+      metricKey: 'back_to_back',
+      headline: t(
+        'Koosolekutele kulus vähem kalendriaega, kuid neid oli sagedamini järjest',
+        'Fewer meeting hours, more back-to-back meetings'
+      ),
+      evidence:
+        t('Koosolekud inimese kohta ', 'Meetings per person ') +
+        fmt(meeting.previous, 'h') +
+        ' → ' +
+        fmt(meeting.current, 'h') +
+        t(' · Kuni viieminutilisi vahesid ', ' · Gaps of five minutes or less ') +
+        transitions.previous +
+        ' → ' +
+        transitions.current,
+      meaning: t(
+        'Kas ühelt kohtumiselt teisele liikudes jäi aega märkmete tegemiseks?',
+        'Did people have time to make notes before the next meeting?'
+      ),
+      action: t(
+        'Tiimijuht lõpetab ühe korduva koosoleku kümme minutit varem, et järgmise kohtumiseni jääks paus.',
+        'The team lead ends one recurring meeting ten minutes earlier to leave a break before the next.'
+      ),
+    };
+  }
   const ranked = comparable
     .map((m) => ({ ...m, delta: m.current - m.previous }))
     .filter((m) => Math.abs(m.delta) + 1e-8 >= thresholds[m.key])
@@ -131,12 +211,12 @@ export function describeWorkPatternDecision(group, locale) {
       },
       focus_time: {
         meaning: t(
-          'Kalendris oli vähem pikemaid koosolekuteta aegu. See ei näita, kui palju inimesed keskendusid.',
-          'The calendar had fewer long gaps between meetings. That does not measure focus.'
+          'Kas tööpäeva jooksul jäi pikemate ülesannete jaoks piisavalt aega? Kalendrist ei selgu, kuidas vaba aega kasutati.',
+          'Was there enough time for longer tasks? The calendar cannot show how people used these blocks.'
         ),
         action: t(
-          'Tiimijuht proovib koos tiimiga üht ühist koosolekuvaba aega ja vaatab järgmises aruandes, kas pikemaid vahesid tekkis juurde.',
-          'The team lead tries one shared meeting-free block and checks next week for longer calendar gaps.'
+          'Tiimijuht lepib tiimiga kokku ühe vähemalt 90-minutilise koosolekuvaba aja.',
+          'The team lead protects one shared meeting-free block of at least 90 minutes.'
         ),
       },
       email_after_hours: {
@@ -162,7 +242,19 @@ export function describeWorkPatternDecision(group, locale) {
     };
     return {
       kind: actionable ? m.key : 'watch',
-      headline: label + (m.delta > 0 ? t(' kasvas', ' increased') : t(' vähenes', ' decreased')),
+      ...(actionable ? { metricKey: m.key } : {}),
+      headline:
+        m.key === 'focus_time'
+          ? m.delta > 0
+            ? t(
+                'Pikemateks ülesanneteks jäi kalendris rohkem aega',
+                'More time in long meeting-free blocks'
+              )
+            : t(
+                'Pikemateks ülesanneteks jäi kalendris vähem aega',
+                'Less time in long meeting-free blocks'
+              )
+          : label + (m.delta > 0 ? t(' kasvas', ' increased') : t(' vähenes', ' decreased')),
       evidence:
         t('Eelmisel nädalal: ', 'Previous week: ') +
         fmt(m.previous, m.unit) +
@@ -236,6 +328,10 @@ export function describeWorkPatternDecision(group, locale) {
 export function clientWorkPatternGroup(group, locale) {
   const clean = {
     key: group.key,
+    ...(group.key === 'organisation' && group.comparison ? { comparison: group.comparison } : {}),
+    ...(['organisation', 'team'].includes(group.key) && group.followUp
+      ? { followUp: group.followUp }
+      : {}),
     ...(Number.isSafeInteger(group.teamsWeekend28) && group.teamsWeekend28 >= 0
       ? { teamsWeekend28: group.teamsWeekend28 }
       : {}),
@@ -260,6 +356,17 @@ export function clientWorkPatternGroup(group, locale) {
         current: withheld || !Number.isFinite(metric.current) ? null : metric.current,
         previous: comparisonValid && Number.isFinite(metric.previous) ? metric.previous : null,
         baseline: withheld ? null : metric.baseline,
+        ...(!withheld && comparisonValid && metric.comparison28
+          ? { comparison28: metric.comparison28 }
+          : {}),
+        ...(!withheld && metric.current != null && metric.availability
+          ? {
+              availability: {
+                ...metric.availability,
+                previous: comparisonValid ? metric.availability.previous : null,
+              },
+            }
+          : {}),
         contributors: withheld ? null : metric.contributors,
         population: metric.population,
         sources: withheld ? [] : metric.sources || [],
@@ -297,6 +404,49 @@ export function clientWorkPatternReport(report) {
     periodStart,
     periodEnd,
     latestWeekStart,
-    groups: report.groups.map((group) => clientWorkPatternGroup(group, locale)),
+    groups: report.groups.map((group) => {
+      const clean = clientWorkPatternGroup(group, locale);
+      if (clean.decision.metricKey) {
+        clean.decision.goal = planGoal(clean.decision.metricKey, locale);
+        clean.decision.reviewDate = nextReview(periodEnd, timezone);
+      }
+      return clean;
+    }),
   };
+}
+
+export function nextReview(periodEnd, timezone) {
+  // Resolve the next local Monday label from the middle of the local day.
+  const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: timezone }).format(
+    new Date(periodEnd)
+  );
+  const offset = 7 - ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(day);
+  return new Date(+new Date(periodEnd) + (offset * 24 + 12) * 3600000);
+}
+export function planGoal(key, locale) {
+  const t = (a, b) => text(locale, a, b);
+  if (key === 'back_to_back')
+    return t(
+      'Kontrollige, kas kuni viieminutilisi vahesid oli vähem.',
+      'Check whether the number of short gaps fell.'
+    );
+  if (key === 'meeting_hours')
+    return t(
+      'Eesmärk on vähendada koosolekuaega inimese kohta vähemalt 30 minutit.',
+      'Aim to reduce weekly meeting time by at least 30 minutes per person.'
+    );
+  if (key === 'focus_time')
+    return t(
+      'Eesmärk on suurendada pikkade koosolekuvabade ajavahemike kogukestust 90 minuti võrra inimese kohta.',
+      'Aim for 90 more minutes per person in long open blocks.'
+    );
+  if (key === 'teams_after_hours')
+    return t(
+      'Kontrollige, kas tööväliste Teamsi sõnumite arv vähenes.',
+      'Check whether fewer Teams messages were sent after hours.'
+    );
+  return t(
+    'Kontrollige, kas töövälise suhtluse osakaal vähenes.',
+    'Check whether the after-hours share fell.'
+  );
 }

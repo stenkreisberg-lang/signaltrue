@@ -50,39 +50,50 @@ export default function ManagerSavedDigest({ week }) {
             <p className="font-semibold">
               {report.period.start} – {report.period.end}
             </p>
-            {report.teams.map((team, index) => (
-              <section key={index} className="app-panel space-y-3">
-                <h2 className="text-xl font-bold">{team.teamName}</h2>
-                {team.findings.length ? (
-                  team.findings.map((finding, i) => (
-                    <div key={i}>
-                      <p>
-                        <strong>{finding.label}</strong>: {fmt(finding.baseline)} →{' '}
-                        {fmt(finding.current)} {finding.unit}
-                      </p>
-                      <p>{finding.question}</p>
-                    </div>
-                  ))
-                ) : (
-                  <p>
-                    {t(
-                      'There is insufficient evidence to rank a change.',
-                      'Muutuse esiletõstmiseks napib võrreldavaid andmeid.'
-                    )}
-                  </p>
-                )}
-                {team.figures.length > 0 && (
-                  <ul className="list-disc space-y-1 pl-5">
-                    {team.figures.map((figure, i) => (
-                      <li key={i}>
-                        {figure.label}: {fmt(figure.value)}
-                        {figure.unit ? ' ' + figure.unit : ''}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            ))}
+            {report.teams.map((team, index) =>
+              team.weeklyHtml ? (
+                <iframe
+                  key={index}
+                  srcDoc={team.weeklyHtml}
+                  title={team.teamName}
+                  sandbox=""
+                  className="w-full border-0"
+                  style={{ height: '82vh' }}
+                />
+              ) : (
+                <section key={index} className="app-panel space-y-3">
+                  <h2 className="text-xl font-bold">{team.teamName}</h2>
+                  {team.findings.length ? (
+                    team.findings.map((finding, i) => (
+                      <div key={i}>
+                        <p>
+                          <strong>{finding.label}</strong>: {fmt(finding.baseline)} →{' '}
+                          {fmt(finding.current)} {finding.unit}
+                        </p>
+                        <p>{finding.question}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <p>
+                      {t(
+                        'There is insufficient evidence to rank a change.',
+                        'Muutuse esiletõstmiseks napib võrreldavaid andmeid.'
+                      )}
+                    </p>
+                  )}
+                  {team.figures.length > 0 && (
+                    <ul className="list-disc space-y-1 pl-5">
+                      {team.figures.map((figure, i) => (
+                        <li key={i}>
+                          {figure.label}: {fmt(figure.value)}
+                          {figure.unit ? ' ' + figure.unit : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )
+            )}
             {!report.teams.length && (
               <p>
                 {t(

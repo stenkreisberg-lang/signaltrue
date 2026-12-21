@@ -62,7 +62,15 @@ function firstReplies(events) {
   return [...earliest.values()];
 }
 
-export function mailEvidence({ events, cursors, weeks, minimum, schedule = {}, population }) {
+export function mailEvidence({
+  events,
+  cursors,
+  weeks,
+  minimum,
+  schedule = {},
+  population,
+  captureBasis = false,
+}) {
   minimum = reportingMinimum(minimum);
   const weekend = new Intl.DateTimeFormat('en-GB', {
     timeZone: schedule.timezone || 'UTC',
@@ -154,8 +162,21 @@ export function mailEvidence({ events, cursors, weeks, minimum, schedule = {}, p
       a?.value != null && b?.value != null && a.signature === b.signature;
     const previous = comparable(current, prior) ? prior.value : null;
     const baseline = samples.slice(-5, -1).map((s) => s[key]);
+    const eight = samples.slice(-8).map((s) => s[key]);
+    const average = (rows) => round(rows.reduce((sum, r) => sum + r.value, 0) / 4);
     return {
       key,
+      ...(captureBasis && prior
+        ? { basisKey: hash(key, current.signature), previousBasisKey: hash(key, prior.signature) }
+        : {}),
+      ...(eight.length === 8 && eight.every((p) => comparable(current, p))
+        ? {
+            comparison28: {
+              previous: average(eight.slice(0, 4)),
+              current: average(eight.slice(4)),
+            },
+          }
+        : {}),
       unit:
         key === 'email_response_minutes'
           ? 'min'
@@ -188,7 +209,7 @@ export function mailEvidence({ events, cursors, weeks, minimum, schedule = {}, p
 }
 export async function readMailSeries(
   orgId,
-  { weeks, now = new Date(), teamId, memberIds, excludeManagers = false } = {}
+  { weeks, now = new Date(), teamId, memberIds, excludeManagers = false, captureBasis = false } = {}
 ) {
   if (!process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) return [];
   try {
@@ -251,6 +272,7 @@ export async function readMailSeries(
       minimum,
       schedule,
       population: users.length,
+      captureBasis,
     });
     return metrics.some((m) => m.current != null) ? metrics : [];
   } catch {

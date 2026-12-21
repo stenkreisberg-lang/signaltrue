@@ -5,6 +5,8 @@ const schema = new mongoose.Schema(
     orgId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true },
     periodEnd: { type: Date, required: true },
     payload: { type: mongoose.Schema.Types.Mixed, required: true },
+    actionStatus: { type:String, enum:['started','skipped'] },
+    actionRecordedAt: Date,
     calendarRevision: Number,
     calendarExclusions: mongoose.Schema.Types.Mixed,
     // Corrections are write-once for the given revision and scoped to the

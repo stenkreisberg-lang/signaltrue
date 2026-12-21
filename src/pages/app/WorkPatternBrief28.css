@@ -291,3 +291,79 @@
   color: #075c5e;
   text-decoration: underline;
 }
+
+.wp28-panel {
+  background: white;
+  padding: clamp(14px, 3vw, 26px);
+  border: 1px solid #dfe9ef;
+  border-radius: 14px;
+  color: #18374a;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.wp28-panel h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.wp28-panel h3 {
+  font-weight: 600;
+  margin: 18px 0 6px;
+}
+.wp28-panel table {
+  width: 100%;
+  table-layout: fixed;
+  margin-top: 10px;
+}
+.wp28-panel :is(th, td) {
+  text-align: right;
+  padding: 9px 3px;
+  border-bottom: 1px solid #e4ecf1;
+}
+.wp28-panel :is(th, td):first-child {
+  width: 44%;
+  text-align: left;
+}
+.wp28-group {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 9px 0;
+  gap: 4px;
+}
+.wp28-group > div {
+  grid-column: 1/-1;
+  background: #edf2f6;
+}
+.wp28-group div {
+  border-radius: 6px;
+  height: 10px;
+}
+.wp28-band,
+.wp28-key,
+.wp28-response {
+  display: flex;
+  gap: 2px;
+  margin: 10px 0;
+}
+.wp28-band {
+  height: 26px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.wp28-key,
+.wp28-response {
+  font-size: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.wp28-response button {
+  border: 1px solid #0b7269;
+  padding: 8px 13px;
+  border-radius: 7px;
+  color: #075d55;
+}
+.wp28-response button[aria-pressed='true'] {
+  background: #075d55;
+  color: white;
+}

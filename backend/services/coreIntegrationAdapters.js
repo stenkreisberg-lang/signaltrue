@@ -1310,6 +1310,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
               ),
               isCancelled: event.isCancelled === true,
               isFreeCalendarEvent: event.showAs === 'free',
+              isOutOfOffice: event.showAs === 'oof',
               is1to1: isOneOnOne,
               meetingType,
               durationMinutes,

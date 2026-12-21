@@ -28,6 +28,7 @@ import { renderVisualWeeklyEmail } from '../services/visualWeeklyEmailService.js
 import { rollingBriefOrg, getSavedRollingBrief, getLatestRollingBrief, listRollingBriefs } from '../services/workPatternBrief28.js';
 import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 import { clientWorkPatternReport } from '../services/workPatternDecision.js';
+import { currentReportRecipients } from '../services/reportRecipients.js';
 
 
 const router = express.Router();
@@ -86,7 +87,7 @@ async function addSnapshotFreshness(orgId, snapshot) {
 
 // Rolling report snapshots are immutable and always looked up within the
 // current authorised tenant. A historic email never redirects to a new report.
-router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async (req, res) => {
+router.get('/work-patterns-28', requireCurrentUserRoles([...DASHBOARD_ROLES,'org_admin','executive']), async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   try {
     const requested = req.query.report;
@@ -102,6 +103,12 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     if(directSupport&&requested)tenant=(await SavedBrief.findById(requested).select('orgId').lean())?.orgId;
     if(preview)tenant=preview;
     if(!tenant)return res.status(directSupport&&requested?404:403).json({message:'Organization context required'});
+    if(['executive','org_admin'].includes(req.user.role)){
+      const account=await User.findOne({_id:req.user.userId,orgId:tenant,accountStatus:'active'}).select('email').lean();
+      const recipients=await currentReportRecipients(tenant);
+      if(req.user.impersonatedBy||!account?.email||!recipients.includes(account.email.trim().toLowerCase()))
+        return res.status(403).json({message:'Report access not approved'});
+    }
     const org = await rollingBriefOrg(tenant);
     if (!org) return res.status(404).json({ code: 'ROLLING_BRIEF_DISABLED', message: 'Four-week dashboard is not enabled' });
     const supportPreview = directSupport||Boolean(req.user.impersonatedBy);
@@ -156,18 +163,21 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
       });
     }
     if(preview){
-      const {html}=renderWorkPatternBrief28Email(report,{appUrl:process.env.FRONTEND_URL||'https://www.signaltrue.ai'});
+      const {html}=renderWorkPatternBrief28Email(report,{embedded:false,appUrl:process.env.FRONTEND_URL||'https://www.signaltrue.ai'});
       const checks=await inspectReportReadiness(org._id,report.latestWeekStart,report.periodEnd);
       return res.json({html,checks:{...checks,calculation:report.calculationCheck},preview:true});
     }
     if (req.query.format === 'email') {
       const {html} = renderWorkPatternBrief28Email(report, {
+        embedded:false,
         appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
       });
       return res.type('html').send(html);
     }
     return res.json({
       report: clientWorkPatternReport(report),
+      ...(currentPeriod && !supportPreview && !activity && DASHBOARD_ROLES.includes(req.user.role) &&
+          report.groups[0].plan ? {actionStatus:report.actionStatus||'unconfirmed'} : {}),
       ...(report.privacyRestricted ? { privacyRestricted:true } : {}),
       ...(currentPeriod ? {activityAvailable:true,activity,archiveRestricted} : {}),
       history: await listRollingBriefs(org),
@@ -180,6 +190,26 @@ router.get('/work-patterns-28', requireCurrentUserRoles(DASHBOARD_ROLES), async 
     console.error('[WeeklyBrief] Four-week view unavailable:', error.message);
     return res.status(500).json({ message: 'Unable to load four-week report' });
   }
+});
+
+// The response is stored separately so it can never rewrite a delivered payload.
+router.post('/work-patterns-28/:id/action',requireCurrentUserRoles(DASHBOARD_ROLES),requireOrgContext,async(req,res,next)=>{
+  try{
+    if(req.user.impersonatedBy)return res.sendStatus(403);
+    const status=req.body?.status;
+    if(!['started','skipped'].includes(status)||!/^[a-f0-9]{24}$/i.test(req.params.id))return res.sendStatus(400);
+    const org=await rollingBriefOrg(req.user.orgId);
+    if(!org)return res.sendStatus(404);
+    const {periodEnd}=completedReportingWeek(new Date(),org.settings.timezone||'UTC');
+    const saved=await SavedBrief.findOneAndUpdate({
+      orgId:org._id,_id:req.params.id,periodEnd,
+      'payload.groups.0.key':'organisation',
+      'payload.groups.0.protectedMinimum':{$gte:reportingMinimum(org.settings.minTeamSize)},
+      'payload.groups.0.plan.key':{$exists:true},
+    },{$set:{actionStatus:status,actionRecordedAt:new Date()}},{timestamps:false}).select('_id').lean();
+    if(!saved)return res.sendStatus(404);
+    res.json({status});
+  }catch(error){next(error);}
 });
 
 // GET /api/weekly-brief/latest - exact structured snapshot behind the emailed brief

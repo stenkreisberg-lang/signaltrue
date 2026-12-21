@@ -150,7 +150,7 @@ export const registry = Object.fromEntries([
   ]),
 ]);
 const minutes = 60000;
-export function calendar(rows, week, schedule, { gap = 5, block = 60 } = {}) {
+export function meetingIntervals(rows, week) {
   const byId = new Map();
   for (const r of rows) {
     const m = r.metadata || {};
@@ -186,6 +186,10 @@ export function calendar(rows, week, schedule, { gap = 5, block = 60 } = {}) {
     if (last && a < last[1]) last[1] = Math.max(last[1], b);
     else blocks.push([a, b]);
   }
+  return blocks;
+}
+export function calendar(rows, week, schedule, { gap = 5, block = 60 } = {}) {
+  const blocks = meetingIntervals(rows, week);
   let transitions = 0,
     short = 0,
     gaps = 0,

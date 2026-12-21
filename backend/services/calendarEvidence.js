@@ -57,6 +57,7 @@ export const isMeeting = (event) => {
     event.eventType === 'meeting' &&
     CAL.includes(event.source) &&
     !(Number.isFinite(m.attendeeCount)&&m.attendeeCount<2) &&
+    !m.isDeleted && !m.isOutOfOffice &&
     !m.isCancelled &&
     !m.isAllDay &&
     !m.isFreeCalendarEvent &&

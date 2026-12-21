@@ -3,10 +3,12 @@ import {
   graphPages,
   applicationRoles,
   MAIL_ROLE,
+  hash,
   mailActivation,
 } from './outlookMailboxMetadata.js';
 import Organization from '../models/organizationModel.js';
 import { mailOrgFields } from './outlookMailSync.js';
+import { MailCursor } from '../models/outlookMail.js';
 import WorkEvent from '../models/workEvent.js';
 import User from '../models/user.js';
 import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
@@ -31,6 +33,30 @@ export async function inspectReportReadiness(orgId, start, end) {
   };
   const tenant = org?.integrations?.microsoft?.tenantId;
   if (!tenant || org.lifecycleStatus === 'retired') return result;
+  // Only for the existing support preview. Consent alone is not evidence that
+  // a complete week of mail has been collected. Never return mailbox identities.
+  if (result.mailEnabled) {
+    try {
+      const base = {
+        orgId,
+        tenantHash: hash(tenant),
+        eligible: true,
+        checked: { $gt: new Date(Date.now() - 86400000) },
+      };
+      const [checked, complete] = await Promise.all([
+        MailCursor.countDocuments(base).maxTimeMS(4000),
+        MailCursor.countDocuments({
+          ...base,
+          failed: { $ne: true },
+          from: { $lte: start },
+          until: { $gte: end },
+        }).maxTimeMS(4000),
+      ]);
+      result.mailCoverage = { checked, complete };
+    } catch {
+      result.mailCoverage = null;
+    }
+  }
   try {
     const token = await getMicrosoftAppToken(tenant);
     const roles = applicationRoles(token, tenant);

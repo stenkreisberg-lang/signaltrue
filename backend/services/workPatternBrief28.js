@@ -1,10 +1,13 @@
 import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { occupied } from './v5/metrics.js';
+import { occupied, fingerprint } from './v5/metrics.js';
+import { availability, availabilityContext } from './weeklyAvailability.js';
+import { comparisonRows, followUp } from './weeklyComparison.js';
+import Team from '../models/team.js';
 import { privateCell } from './v5/policy.js';
 import { readMailSeries } from './outlookMailEvidence.js';
 import { createHash } from 'node:crypto';
-import { describeWorkPatternDecision } from './workPatternDecision.js';
+import { describeWorkPatternDecision, clientWorkPatternGroup } from './workPatternDecision.js';
 import mongoose from 'mongoose';
 import Organization from '../models/organizationModel.js';
 import WorkEvent from '../models/workEvent.js';
@@ -116,6 +119,8 @@ function* rollingSeries({
   population,
   schedule,
   minimum,
+  calendarContext,
+  captureBasis = false,
 }) {
   minimum = reportingMinimum(minimum);
   const eligible = events.filter((event) => memberIds.has(id(event.actorUserId)));
@@ -132,7 +137,12 @@ function* rollingSeries({
   const dedup = new Set();
   const samples = [];
   for (const { start, end } of weeks) {
-    const rows = eligible.filter((e) => +e.timestamp >= +start && +e.timestamp < +end);
+    const rows = eligible.filter(
+      (e) =>
+        +e.timestamp < +end &&
+        (+e.timestamp >= +start ||
+          (e.metadata?.isOutOfOffice && +new Date(e.metadata.endTime) > +start))
+    );
     const { meetings, exclusion } = filterCalendarEvents(rows.filter(isMeeting));
     const messages = rows.filter((e) => {
       if (e.eventType !== 'message' || !CHAT.includes(e.source)) return false;
@@ -176,9 +186,21 @@ function* rollingSeries({
     const messagingObserved = messagingPeople.length >= minimum && !privatePart(messages);
     // The existing measurement helper only applies a lower bound. Passing the
     // bin's start keeps the bound outside these pre-filtered local dates.
+    const free = availability({
+      meetings,
+      rows,
+      week: { start, end },
+      schedule,
+      memberIds,
+      minimum,
+      context: calendarContext?.get(+start),
+    });
+    const canShowFree = calendarObserved || (meetings.length === 0 && free.full);
     const calendar = calendarObserved
-      ? {...computeMeetingMetrics(meetings, start, schedule, { includeGuardCounts: true }),
-        ...occupied(meetings,{start,end},schedule)}
+      ? {
+          ...computeMeetingMetrics(meetings, start, schedule, { includeGuardCounts: true }),
+          ...occupied(meetings, { start, end }, schedule),
+        }
       : null;
     const sample = (value, actors, evidence, flagged = false) => ({
       value: Number.isFinite(value) ? round(value) : null,
@@ -207,7 +229,13 @@ function* rollingSeries({
     );
     const otherActors = contributorIds(meetings.filter((e) => e.metadata?.isRecurring !== true));
     const showBreakdown =
-      calendar && recurringActors.length >= minimum && otherActors.length >= minimum && safePartition(meetings, meetings.filter(e=>e.metadata?.isRecurring));
+      calendar &&
+      recurringActors.length >= minimum &&
+      otherActors.length >= minimum &&
+      safePartition(
+        meetings,
+        meetings.filter((e) => e.metadata?.isRecurring)
+      );
     samples.push({
       start,
       end,
@@ -216,13 +244,13 @@ function* rollingSeries({
         calendarPeople,
         meetings
       ),
-      focus_time: sample(
-        Number.isFinite(calendar?.focusTimeAvailabilityHours)
-          ? calendar.focusTimeAvailabilityHours / calendarPeople.length
-          : null,
-        calendarPeople,
-        meetings
-      ),
+      focus_time: {
+        ...sample(canShowFree ? free.value : null, free.actors, meetings),
+        basis: free.basis,
+        full: free.full,
+        distribution: canShowFree ? free.distribution : null,
+        ...(free.full ? { sources: ['Outlook'], membership: free.actors } : {}),
+      },
       after_hours: sample(
         messagingObserved && safePartition(messages, outside)
           ? (100 * outside.length) / messages.length
@@ -278,12 +306,35 @@ function* rollingSeries({
     const comparable = (point) =>
       point.value != null &&
       !point.flagged &&
+      point.basis === current.basis &&
       same(point.actors, current.actors) &&
       same(point.membership, current.membership) &&
       same(point.sources, current.sources);
     const history = samples.slice(-5, -1).filter((row) => comparable(row[name]));
+    const eight = samples.slice(-8).map((row) => row[name]);
+    const basisKey = (p) => fingerprint([name, p.actors, p.membership, p.sources, p.basis]);
     return {
       key: name,
+      ...(captureBasis
+        ? { basisKey: basisKey(current), previousBasisKey: basisKey(previous) }
+        : {}),
+      ...(eight.length === 8 && eight.every(comparable)
+        ? {
+            comparison28: {
+              previous: mean(eight.slice(0, 4).map((p) => p.value)),
+              current: mean(eight.slice(4).map((p) => p.value)),
+            },
+          }
+        : {}),
+      ...(name === 'focus_time' && current.value != null
+        ? {
+            availability: {
+              full: current.full,
+              current: current.distribution,
+              previous: comparable(previous) ? previous.distribution : null,
+            },
+          }
+        : {}),
       unit:
         name === 'after_hours'
           ? '%'
@@ -324,6 +375,7 @@ function* rollingSeries({
           shown[i - 1][name].value != null &&
           !row[name].flagged &&
           !shown[i - 1][name].flagged &&
+          row[name].basis === shown[i - 1][name].basis &&
           same(row[name].actors, shown[i - 1][name].actors) &&
           same(row[name].membership, shown[i - 1][name].membership) &&
           same(row[name].sources, shown[i - 1][name].sources),
@@ -378,10 +430,20 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
     orgId,
     ...(teamId ? { teamId } : {}),
     actorUserId: { $in: memberIds },
-    timestamp: { $gte: weeks[0].start, $lt: weeks.at(-1).end },
-    $or: [
-      { eventType: 'meeting', source: { $in: CAL } },
-      { eventType: 'message', source: { $in: CHAT } },
+    timestamp: { $lt: weeks.at(-1).end },
+    $and: [
+      {
+        $or: [
+          { timestamp: { $gte: weeks[0].start } },
+          { 'metadata.isOutOfOffice': true, 'metadata.endTime': { $gt: weeks[0].start } },
+        ],
+      },
+      {
+        $or: [
+          { eventType: 'meeting', source: { $in: CAL } },
+          { eventType: 'message', source: { $in: CHAT } },
+        ],
+      },
     ],
   })
     .select(
@@ -392,7 +454,10 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
         'eventType',
         'timestamp',
         'externalId',
-        'metadata.eventSource', 'metadata.isDeleted', 'metadata.isBot', 'metadata.automated',
+        'metadata.eventSource',
+        'metadata.isDeleted',
+        'metadata.isBot',
+        'metadata.automated',
         'metadata.startTime',
         'metadata.endTime',
         'metadata.durationMinutes',
@@ -400,10 +465,12 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
         'metadata.meetingInstanceIdHash',
         'metadata.isCancelled',
         'metadata.isAllDay',
+        'metadata.isOutOfOffice',
         'metadata.isFreeCalendarEvent',
         'metadata.isFocusBlock',
         'metadata.isRecurring',
-        'metadata.attendeeResponseStatus','metadata.attendeeCount',
+        'metadata.attendeeResponseStatus',
+        'metadata.attendeeCount',
       ].join(' ')
     )
     .limit(ROW_CAP + 1)
@@ -447,10 +514,7 @@ export function activitySummary(weeks, events, memberIds, schedule, minimum) {
   };
 }
 
-export async function readScopeActivity(
-  orgId,
-  { teamId, now = new Date(), minimum, weeks } = {}
-) {
+export async function readScopeActivity(orgId, { teamId, now = new Date(), minimum, weeks } = {}) {
   try {
     const org = await rollingBriefOrg(orgId);
     if (!org) return null;
@@ -485,13 +549,79 @@ export async function readScopeActivity(
   }
 }
 
+// Called only after the assignment check. Build from team-filtered evidence.
+// Never pass an organisation snapshot into a manager email.
+export async function buildAssignedWeeklyReport({
+  orgId,
+  teamId,
+  managerUserId,
+  now,
+  locale,
+  prior,
+}) {
+  const org = await rollingBriefOrg(orgId);
+  if (!org || !teamId || !managerUserId) return null;
+  const minimum = reportingMinimum(org.settings.minTeamSize);
+  const { people, managerIds } = await workloadRoster(orgId, org);
+  const team = people.filter(
+    (p) =>
+      id(p.teamId) === id(teamId) && !managerIds.has(id(p._id)) && id(p._id) !== id(managerUserId)
+  );
+  if (team.length < minimum) return null;
+  const ids = team.map((p) => id(p._id));
+  const timezone = org.settings.timezone || 'UTC';
+  const schedule = {
+    timezone,
+    workdayStart: org.settings.workdayStart || '09:00',
+    workdayEnd: org.settings.workdayEnd || '17:00',
+  };
+  const { periodEnd } = completedReportingWeek(now, timezone);
+  const weeks = rollingReportingWeeks(periodEnd, timezone, 8);
+  const [events, calendarContext, mail] = await Promise.all([
+    readEvents(orgId, weeks, ids, teamId),
+    availabilityContext(org, team, weeks, schedule),
+    readMailSeries(orgId, {
+      teamId,
+      memberIds: ids,
+      weeks,
+      excludeManagers: true,
+      captureBasis: true,
+    }),
+  ]);
+  const { metrics, teamsWeekend28 } = await buildRollingWorkPatternSeriesAsync({
+    weeks,
+    events,
+    memberIds: new Set(ids),
+    calendarContext,
+    population: ids.length,
+    schedule,
+    minimum,
+    captureBasis: true,
+  });
+  metrics.push(...mail);
+  if (!metrics.some((m) => Number.isFinite(m.current))) return null;
+  const group = { key: 'team', protectedMinimum: minimum, metrics, teamsWeekend28 };
+  const decision = clientWorkPatternGroup(group, locale).decision;
+  if (decision.metricKey) group.plan = { key: decision.metricKey, action: decision.action };
+  if (prior && +new Date(prior.periodEnd) === +weeks.at(-1).start)
+    group.followUp = followUp({ payload: prior }, group, minimum, locale);
+  return {
+    timezone,
+    locale,
+    periodStart: weeks.at(-4).start,
+    periodEnd,
+    latestWeekStart: weeks.at(-1).start,
+    groups: [group],
+  };
+}
+
 async function generatePayload(org, reference, audit = false) {
   const schedule = {
     timezone: org.settings?.timezone || 'UTC',
     workdayStart: org.settings?.workdayStart || '09:00',
     workdayEnd: org.settings?.workdayEnd || '17:00',
   };
-  const weeks = rollingReportingWeeks(reference, schedule.timezone);
+  const weeks = rollingReportingWeeks(reference, schedule.timezone, 8);
   const minimum = reportingMinimum(org.settings?.minTeamSize);
   const { people, managerIds } = await workloadRoster(org._id, org);
   const events = await readEvents(
@@ -500,11 +630,14 @@ async function generatePayload(org, reference, audit = false) {
     people.map((p) => p._id)
   );
   let calendarExclusions;
-  const aggregate = async (kind, members) => {
+  const context = await availabilityContext(org, people, weeks, schedule);
+  const aggregate = async (kind, members, source = events) => {
     const { internalCalendarExclusions, ...series } = await buildRollingWorkPatternSeriesAsync({
       weeks,
-      events,
+      events: source,
       memberIds: new Set(members),
+      calendarContext: context,
+      captureBasis: kind === 'organisation',
       population: members.length,
       schedule,
       minimum,
@@ -519,19 +652,20 @@ async function generatePayload(org, reference, audit = false) {
   };
   const allIds = people.map((u) => id(u._id));
   async function mail(members) {
-    return readMailSeries(org._id, { weeks, memberIds: members });
+    return readMailSeries(org._id, { weeks, memberIds: members, captureBasis: members === allIds });
   }
   // Do not publish a leadership group next to a company total if the remaining
   // group cannot meet the floor. No identifiers leave the aggregation.
   const groups = [await aggregate('organisation', allIds)];
   const email = await mail(allIds);
   groups[0].metrics.push(...email);
+  let leadership;
+  const remainder = await aggregate(
+    'remainder',
+    allIds.filter((personId) => !managerIds.has(personId))
+  );
   if (managerIds.size >= minimum && allIds.length - managerIds.size >= minimum) {
-    const leadership = await aggregate('managers', [...managerIds]);
-    const remainder = await aggregate(
-      'remainder',
-      allIds.filter((personId) => !managerIds.has(personId))
-    );
+    leadership = await aggregate('managers', [...managerIds]);
     if (remainder.teamsWeekend28 == null || groups[0].teamsWeekend28 == null)
       leadership.teamsWeekend28 = null;
     if (email.length) {
@@ -549,13 +683,13 @@ async function generatePayload(org, reference, audit = false) {
       }
     }
     leadership.metrics = leadership.metrics.map((metric, i) => {
-      const guard = remainder.metrics[i];
+      const guard = remainder.metrics.find((m) => m.key === metric.key);
       const {
         meetingBreakdown: _hiddenBreakdown,
         teamsBreakdown: _hiddenTeams,
         ...visibleMetric
       } = metric;
-      if (guard.current == null || guard.points.some((point) => point.value == null)) {
+      if (guard?.current == null || guard.points.some((point) => point.value == null)) {
         return {
           ...visibleMetric,
           current: null,
@@ -586,6 +720,46 @@ async function generatePayload(org, reference, audit = false) {
   }
   const locale =
     org.settings?.reportLanguage || (schedule.timezone === 'Europe/Tallinn' ? 'et' : 'en');
+  const departments = await Team.find({
+    orgId: org._id,
+    isActive: { $ne: false },
+    analyticsEnabled: true,
+    operationalTeamEligible: true,
+  })
+    .select('_id name')
+    .sort({ name: 1 })
+    .lean();
+  const teams = [];
+  for (const team of departments) {
+    if (/^(general|unassigned|all employees|everyone)$/i.test(team.name.trim())) continue;
+    const members = people
+      .filter((p) => id(p.teamId) === id(team._id) && !managerIds.has(id(p._id)))
+      .map((p) => id(p._id));
+    if (members.length < minimum) continue;
+    const series = await aggregate(
+      'department',
+      members,
+      events.filter((e) => id(e.teamId) === id(team._id))
+    );
+    teams.push({ name: team.name, metrics: series.metrics });
+  }
+  const main = groups[0];
+  main.comparison = comparisonRows(main, leadership, remainder, teams, minimum);
+  const prior = await SavedBrief.findOne({ orgId: org._id, periodEnd: weeks.at(-1).start })
+    .select('payload.groups payload.locale actionStatus')
+    .lean();
+  if (
+    prior &&
+    (await WeeklyBriefDispatch.exists({
+      orgId: org._id,
+      workPatternBriefId: prior._id,
+      status: 'sent',
+    }))
+  ) {
+    main.followUp = followUp(prior, main, minimum, locale);
+  }
+  const decision = clientWorkPatternGroup(main, locale).decision;
+  if (decision.metricKey) main.plan = { key: decision.metricKey, action: decision.action };
   for (const group of groups)
     group.nextAction = ACTION_TEXT[group.nextStep][locale === 'et' ? 0 : 1];
   let calculationCheck;
@@ -604,7 +778,7 @@ async function generatePayload(org, reference, audit = false) {
       scheduled: visible('meeting_hours') ? round(calendar.meetingParticipantHours7d) : null,
       recurring: visible('recurring_hours') ? round(calendar.recurringMeetingHours) : null,
       transitions: visible('back_to_back') ? calendar.backToBackMeetingBlocks : null,
-      gaps: visible('focus_time') ? round(calendar.focusTimeAvailabilityHours) : null,
+      gaps: visible('focus_time') ? main.metrics.find((m) => m.key === 'focus_time').current : null,
       messages: visible('after_hours') ? chat.messageCount7d : null,
       late: visible('after_hours') ? chat.afterHoursMessageCount : null,
     };
@@ -762,6 +936,7 @@ const serialize = (record, projection, { includeCalendarDiagnostics = false } = 
   return {
     ...payload,
     id: id(record._id),
+    actionStatus: record.actionStatus,
     groups: groups.map((group) => ({
       ...group,
       decision: describeWorkPatternDecision(group, locale),

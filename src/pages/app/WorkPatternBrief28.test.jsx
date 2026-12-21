@@ -194,3 +194,41 @@ test('additional metrics are labelled separately from the issued report and resp
   expect(screen.getByText('3.5 h')).toBeInTheDocument();
   expect(screen.queryByText('430')).toBeNull();
 });
+
+test('HR can confirm the saved recommendation and inspect the previous result and role comparison', async () => {
+  const enhanced = {
+    ...group,
+    followUp: {
+      key: 'meeting_hours',
+      action: 'Move one meeting',
+      status: 'started',
+      before: 9,
+      after: 8,
+      unit: 'h',
+    },
+    comparison: {
+      roles: [{ key: 'meeting_hours', unit: 'h', employees: 6, managers: 12, organisation: 8 }],
+      departments: [{ name: 'West', values: { meeting_hours: 5, focus_time: 7 } }],
+    },
+  };
+  api.get.mockResolvedValueOnce({
+    data: {
+      ...data,
+      actionStatus: 'unconfirmed',
+      report: { ...data.report, groups: [enhanced] },
+    },
+  });
+  api.post.mockResolvedValueOnce({ data: { status: 'started' } });
+  mount('/app/latest-brief');
+  const confirm = await screen.findByRole('button', { name: 'Yes, started' });
+  expect(screen.getByText('Move one meeting')).toBeVisible();
+  expect(screen.getByText(/9 h → 8 h/)).toBeVisible();
+  expect(screen.getByText('Managers and employees')).toBeVisible();
+  expect(screen.getByText('West')).toBeVisible();
+  fireEvent.click(confirm);
+  expect(await screen.findByText('Saved')).toBeVisible();
+  expect(confirm).toHaveAttribute('aria-pressed', 'true');
+  expect(api.post).toHaveBeenCalledWith('/weekly-brief/work-patterns-28/' + saved + '/action', {
+    status: 'started',
+  });
+});

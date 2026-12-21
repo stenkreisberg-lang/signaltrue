@@ -92,3 +92,54 @@ export function createTrendPng(points, key, { baseline = null, width = 600, heig
   line(x0, y1, x1, y1, [148, 163, 184], 0);
   return png(w, h, bytes);
 }
+
+// Render a shared axis for two four-week series. Labels and the numerical
+// fallback are live HTML, so the email is usable even with images disabled.
+export function createWeeklyLines(series) {
+  const values=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
+  if(!values.length)return null;
+  const w=1120,h=328;
+  const {bytes,line}=canvas(w,h);
+  const ceiling=Math.max(4,Math.ceil(Math.max(...values)/4)*4);
+  const x=i=>140+i*280,y=n=>h-19-n/ceiling*(h-42);
+  const digits=['111101101101111','010110010010111','111001111100111','111001111001111','101101111001001','111100111001111','111100111101111','111001001001001','111101111101111','111101111001111'];
+  const ink=[82,103,119],grid=[221,231,236];
+  for(let n=0;n<=4;n++){
+    const v=n*ceiling/4, label=String(v);
+    line(92,y(v),1083,y(v),grid,1);
+    [...label].forEach((char,i)=>{
+      const start=75-(label.length-i)*16;
+      [...digits[Number(char)]].forEach((on,j)=>{
+        if(on==='1')for(let k=0;k<4;k++){
+          const a=start+4*(j%3),b=y(v)-10+Math.floor(j/3)*4+k;
+          line(a,b,a+3,b,ink,0);
+        }
+      });
+    });
+  }
+  for(const [index,s] of series.entries()){
+    const color=index?[11,133,108]:[35,96,185];
+    s.points.forEach((point,i)=>{
+      if(!Number.isFinite(point.value))return;
+      const prev=s.points[i-1];
+      if(point.continuous && Number.isFinite(prev?.value)){
+        line(x(i-1),y(prev.value),x(i),y(point.value),color,3);
+      }else if(Number.isFinite(prev?.value)){
+        // As in the dashboard, only connect observed values. A dashed segment
+        // flags a change of coverage and must never drive an outcome claim.
+        const x0=x(i-1),y0=y(prev.value),dx=x(i)-x0,dy=y(point.value)-y0;
+        const count=Math.ceil(Math.hypot(dx,dy)/26);
+        for(let j=0;j<count;j++){
+          const a=j/count,b=(j+0.52)/count;
+          line(x0+dx*a,y0+dy*a,x0+dx*b,y0+dy*b,color,2);
+        }
+      }
+    });
+    s.points.forEach(({value},i)=>{
+      if(!Number.isFinite(value))return;
+      line(x(i),y(value),x(i),y(value),color,10);
+      line(x(i),y(value),x(i),y(value),[255,255,255],4);
+    });
+  }
+  return png(w,h,bytes);
+}
