@@ -426,7 +426,7 @@ function* rollingSeries({
 }
 
 async function readEvents(orgId, weeks, memberIds, teamId) {
-  const events = await WorkEvent.find({
+  const cursor = WorkEvent.find({
     orgId,
     ...(teamId ? { teamId } : {}),
     actorUserId: { $in: memberIds },
@@ -475,8 +475,31 @@ async function readEvents(orgId, weeks, memberIds, teamId) {
     )
     .limit(ROW_CAP + 1)
     .maxTimeMS(15000)
-    .lean();
-  if (events.length > ROW_CAP) throw new Error('Rolling work-pattern report source limit exceeded');
+    .lean()
+    .cursor({ batchSize: 500 });
+  // Do not retain the BSON buffers of every batch for an eight-week report.
+  // Keep the original primary key tie-break and exact provider IDs for dedup.
+  const events = [];
+  const labels = new Map();
+  const intern = (value) => {
+    const key = id(value);
+    if (!labels.has(key)) labels.set(key, key);
+    return labels.get(key);
+  };
+  for await (const event of cursor) {
+    if (events.length >= ROW_CAP)
+      throw new Error('Rolling work-pattern report source limit exceeded');
+    events.push({
+      _id: id(event._id),
+      actorUserId: intern(event.actorUserId),
+      teamId: intern(event.teamId),
+      eventType: intern(event.eventType),
+      source: intern(event.source),
+      timestamp: event.timestamp,
+      externalId: event.externalId,
+      metadata: event.metadata,
+    });
+  }
   // Atlas Flex cannot spill a blocking sort over the raw work events to disk.
   // Read only projected rows, reject oversized windows, then order the bounded
   // result exactly as before. Never compute a brief from a truncated sample.
@@ -723,7 +746,9 @@ async function generatePayload(org, reference, audit = false) {
     leadership = await aggregate('managers', [...managerIds]);
     if (remainder.teamsWeekend28 == null || groups[0].teamsWeekend28 == null)
       leadership.teamsWeekend28 = null;
-    if (email.length) {
+    // A group split requires all four organisation points. Avoid two more
+    // mailbox reads while that evidence is still being collected.
+    if (email.some((m) => m.points.every((p) => p.value != null))) {
       const leads = await mail([...managerIds]);
       const others = await mail(allIds.filter((v) => !managerIds.has(v)));
       // Suppress both subgroups when a component can be recovered by subtraction.
@@ -1051,12 +1076,25 @@ export async function getSavedRollingBrief(org, reportId = null, options = {}) {
   return readBrief(org, await SavedBrief.findOne(filter).sort({ periodEnd: -1 }).lean(), options);
 }
 
+// The dashboard and the support email can be opened at the same time.
+// Share only the pending calculation for identical authorised scope and
+// settings. No results persist after completion, including failed attempts.
+const pendingPreviews = new Map();
 export async function previewRollingBrief(org, reference, audit = false) {
-  const { payload, calendarExclusions, calculationCheck } = await generatePayload(
-    org,
-    reference,
-    audit
-  );
+  const key = JSON.stringify([
+    id(org._id),
+    +new Date(reference),
+    org.domain,
+    org.name,
+    org.settings,
+    org.integrations?.microsoft?.tenantId,
+  ]);
+  let pending = pendingPreviews.get(key);
+  if (!pending) {
+    pending = generatePayload(org, reference, true).finally(() => pendingPreviews.delete(key));
+    pendingPreviews.set(key, pending);
+  }
+  const { payload, calendarExclusions, calculationCheck } = await pending;
   const report = serialize(
     { _id: reportKey(org, payload.periodEnd), payload, calendarExclusions },
     null,

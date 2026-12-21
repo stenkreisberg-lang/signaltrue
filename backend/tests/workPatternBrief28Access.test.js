@@ -176,12 +176,28 @@ test('one archived report is used by delivery and UI, while a different tenant c
   expect(String(filter.orgId)).toBe(orgA.id);
   expect(options.sort).toBeUndefined();
   expect(options.limit).toBe(100001);
+  expect(options.batchSize).toBe(500);
   expect(options.maxTimeMS).toBe(15000);
   expect(options.projection.timestamp).toBe(1);
   expect(live.body.html).toContain('charset="utf-8"');
   expect(await SavedBrief.countDocuments()).toBe(count);
   const { completedReportingWeek } = await import('../utils/reportingPeriods.js');
   const end = completedReportingWeek(new Date(), orgA.settings.timezone || 'UTC').periodEnd;
+  const { previewRollingBrief } = await import('../services/workPatternBrief28.js');
+  const sameScope = jest.spyOn(WorkEvent.collection, 'find');
+  const [support, dashboard, other] = await Promise.all([
+    previewRollingBrief(orgA, end, true),
+    previewRollingBrief(orgA, new Date(end)),
+    previewRollingBrief(orgB, end),
+  ]);
+  expect(sameScope).toHaveBeenCalledTimes(2);
+  expect(support.calculationCheck).toBeDefined();
+  expect(dashboard.calculationCheck).toBeUndefined();
+  expect(other.orgName).toBe('Archive B');
+  expect(support.orgName).toBe('Archive A');
+  await previewRollingBrief(orgA, end);
+  expect(sameScope).toHaveBeenCalledTimes(3);
+  sameScope.mockRestore();
   const issue = await SavedBrief.create({
     orgId: orgA._id,
     periodEnd: end,
