@@ -33,6 +33,7 @@ beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
   await mongoose.connect(mongod.getUri());
   app = express();
+  app.use(express.json());
   const router = (await import('../routes/weeklyBrief.js')).default;
   app.use('/api/weekly-brief', authenticateToken, router);
 });
@@ -219,4 +220,125 @@ test('one archived report is used by delivery and UI, while a different tenant c
   await User.updateOne({ _id: master._id }, { $set: { isMasterAdmin: false } });
   await request(app).get(path).set(bearer(alice, claim)).expect(403);
   await request(app).get(path).set(globalAuth).expect(403);
+});
+
+test('rolling report honours team scope, approved readers and a prior delivered action across two issues', async () => {
+  const { completedReportingWeek, rollingReportingWeeks } =
+    await import('../utils/reportingPeriods.js');
+  const { buildAssignedWeeklyReport, saveRollingBrief } =
+    await import('../services/workPatternBrief28.js');
+  const { default: Dispatch } = await import('../models/weeklyBriefDispatch.js');
+  const { periodEnd } = completedReportingWeek();
+  const weeks = rollingReportingWeeks(periodEnd, 'UTC', 8);
+  const org = await Organization.create({
+    name: 'Weekly test',
+    settings: {
+      rollingWorkPatternBriefEnabled: true,
+      reportLanguage: 'en',
+      timezone: 'UTC',
+      minTeamSize: 2,
+      weeklyBriefRecipientsApprovedAt: new Date(),
+      weeklyBriefRecipients: ['approved@example.test'],
+    },
+  });
+  const orgId = org._id,
+    staff = [];
+  for (const name of ['North', 'South']) {
+    const team = await Team.create({
+      orgId,
+      name,
+      operationalTeamEligible: true,
+      analyticsEnabled: true,
+    });
+    const teamId = team._id;
+    for (const role of ['team_member', 'hr_admin', 'executive']) {
+      const email =
+        name === 'North' && role === 'executive'
+          ? 'approved@example.test'
+          : name.toLowerCase() + role + '@example.test';
+      staff.push(
+        await User.create({
+          orgId,
+          teamId,
+          role,
+          email,
+          name: role,
+          accountStatus: 'active',
+          password: 'testing-password123',
+        })
+      );
+    }
+    await Team.updateOne(
+      { _id: teamId },
+      {
+        $set: {
+          structure: { managerUserId: staff.at(-3)._id, verifiedAt: new Date(), source: 'hr' },
+        },
+      }
+    );
+  }
+  const seed = (start, i, durationMinutes) =>
+    staff.map((p) => ({
+      orgId,
+      teamId: p.teamId,
+      actorUserId: p._id,
+      externalId: 'weekly-' + i + '-' + p._id,
+      timestamp: new Date(+start + 12 * 3600000),
+      source: 'microsoft-outlook',
+      eventType: 'meeting',
+      metadata: { durationMinutes },
+    }));
+  await WorkEvent.insertMany(weeks.flatMap(({ start }, i) => seed(start, i, i === 7 ? 120 : 60)));
+  const weekly = await buildAssignedWeeklyReport({
+    orgId,
+    teamId: staff[0].teamId,
+    managerUserId: staff[0]._id,
+    now: periodEnd,
+    locale: 'en',
+  });
+  expect(weekly.groups).toHaveLength(1);
+  expect(weekly.groups[0].metrics[0].contributors).toBe(2);
+  expect(weekly.groups[0].comparison).toBeUndefined();
+  const report = await saveRollingBrief(org, periodEnd);
+  const path = '/api/weekly-brief/work-patterns-28';
+  const action = path + '/' + report.id + '/action';
+  const payload = await SavedBrief.findById(report.id).lean();
+  const read = await request(app).get(path).set(bearer(staff[2])).expect(200);
+  expect(read.body.report.groups).toHaveLength(1);
+  expect(read.body.report.groups[0].comparison.departments.map((t) => t.name)).toEqual([
+    'North',
+    'South',
+  ]);
+  expect(read.body.report.groups[0].comparison.roles[0]).toMatchObject({
+    employees: 2,
+    managers: 2,
+    organisation: 2,
+  });
+  expect(JSON.stringify(read.body.report)).not.toMatch(
+    /basisKey|actorUserId|protectedMinimum|@example/
+  );
+  await request(app).get(path).set(bearer(staff[5])).expect(403);
+  await request(app).post(action).set(bearer(staff[2])).send({ status: 'started' }).expect(403);
+  await request(app).post(action).set(bearer(staff[1])).send({ status: 'other' }).expect(400);
+  await request(app).post(action).set(bearer(staff[1])).send({ status: 'started' }).expect(200);
+  expect((await SavedBrief.findById(report.id).lean()).payload).toEqual(payload.payload);
+  const reread = await request(app).get(path).set(bearer(staff[1])).expect(200);
+  expect(reread.body.actionStatus).toBe('started');
+  await Organization.updateOne({ _id: orgId }, { $set: { 'settings.weeklyBriefRecipients': [] } });
+  await request(app).get(path).set(bearer(staff[2])).expect(403);
+  await Dispatch.create({
+    _id: 'weekly:test',
+    orgId,
+    periodStart: weeks.at(-1).start,
+    workPatternBriefId: report.id,
+    status: 'sent',
+  });
+  await WorkEvent.insertMany(seed(periodEnd, 8, 60));
+  const later = await saveRollingBrief(org, new Date(+periodEnd + 7 * 86400000));
+  expect(later.groups[0].followUp).toMatchObject({
+    status: 'started',
+    key: 'focus_time',
+    before: 6,
+    after: 7,
+  });
 });

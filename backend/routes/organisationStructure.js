@@ -185,7 +185,7 @@ router.patch('/people/:userId', async (req, res, next) => {
 });
 
 
-// Only named, active, organisation-authorised administrators may receive a
+// Only named, active, organisation-authorised administrators and executives may receive a
 // full weekly HR report. This is a separate permission from manager team access.
 router.put('/report-recipients', async (req, res, next) => {
   try {
@@ -198,11 +198,11 @@ router.put('/report-recipients', async (req, res, next) => {
     const unique = [...new Set(emails.map(email => email.trim().toLowerCase()))];
     const eligible = await User.find({
       orgId, accountStatus: 'active',
-      role: { $in: ['hr_admin', 'admin', 'org_admin', 'master_admin'] },
+      role: { $in: ['hr_admin', 'admin', 'org_admin', 'master_admin','executive'] },
       email: { $in: unique },
     }).select('email').lean();
     if (eligible.length !== unique.length) {
-      return privacy(res).status(400).json({ message: 'Every recipient must be an active approved organisation administrator' });
+      return privacy(res).status(400).json({ message: 'Every recipient must be an active organisation administrator or executive' });
     }
     await Organization.updateOne({ _id: orgId }, { $set: {
       'settings.weeklyBriefRecipients': unique,

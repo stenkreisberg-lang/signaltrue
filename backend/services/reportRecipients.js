@@ -15,7 +15,11 @@ export async function currentReportRecipients(orgId) {
   );
   const orgUsers = await User.find({
     orgId,
-    role: { $in: configured ? ['master_admin', 'hr_admin', 'admin', 'org_admin'] : ['hr_admin'] },
+    role: {
+      $in: configured
+        ? ['master_admin', 'hr_admin', 'admin', 'org_admin', 'executive']
+        : ['hr_admin'],
+    },
     accountStatus: 'active',
     email: { $exists: true, $ne: null },
   })

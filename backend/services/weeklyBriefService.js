@@ -3651,6 +3651,7 @@ export async function generateClientWeeklyEmail(orgId, { withAssets = false, iss
   if (pilot) {
     const report = withAssets ? await saveRollingBrief(pilot, issueDate) : await getLatestRollingBrief(pilot);
     const email = renderWorkPatternBrief28Email(publishable(report,reportingMinimum(pilot.settings?.minTeamSize)), {
+      embedded:withAssets,
       appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
     });
     email.html=await supplement(email.html,orgId,'hr',report.locale,report.timezone,null,issueDate);
@@ -3691,11 +3692,8 @@ export async function sendWeeklyBrief(orgId) {
   const subject=et?'Nädalaaruanne | '+org.name+' | '+new Date(+periodEnd-1).toLocaleDateString('et-EE',{timeZone:org.settings?.timezone||'UTC'}):'Weekly Intelligence Brief | '+org.name+' | '+weekLabel;
 
 
-  // Automated SignalTrue reports are restricted to HR/admin account owners.
-  // Employees, managers, executives and arbitrary override recipients must not receive them.
-  // Organisation-wide reports are not sent to every admin by default. HR may
-  // approve explicit active administrator addresses; otherwise only hr_admin
-  // accounts receive the brief. An approved empty list pauses delivery.
+  // HR may explicitly approve active administrators and executives.
+  // Default to HR only. An approved empty list pauses delivery.
   const recipients = await currentReportRecipients(orgId);
 
   if (!recipients.length) {

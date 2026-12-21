@@ -212,7 +212,9 @@ const App = () => (
                 <Route
                   path="/app/latest-brief"
                   element={
-                    <ProtectedRoute allowedRoles={PRIVATE_REPORT_ROLES}>
+                    <ProtectedRoute
+                      allowedRoles={[...PRIVATE_REPORT_ROLES, 'executive', 'org_admin']}
+                    >
                       <WeeklyBriefEntry Legacy={LatestBrief} />
                     </ProtectedRoute>
                   }

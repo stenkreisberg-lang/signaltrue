@@ -1,3 +1,5 @@
+import { buildAssignedWeeklyReport } from './workPatternBrief28.js';
+import { renderWorkPatternBrief28Email } from './workPatternBrief28Email.js';
 import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { supplement } from './v5/report.js';
 import { Resend } from 'resend';
@@ -19,9 +21,9 @@ export function managerLocalClock(now,timezone='UTC'){
   return {weekday:items.weekday,day:items.day,month:items.month,year:items.year,hour:Number(items.hour),minute:Number(items.minute)};
  }catch{return null}
 }
-export function isManagerDeliveryWindow(now,timezone){
+export function isManagerDeliveryWindow(now,timezone,rolling=false){
  const clock=managerLocalClock(now,timezone);
- return clock?.weekday==='Mon'&&clock.hour===8&&clock.minute===30;
+ return clock?.weekday==='Mon'&&clock.hour===(rolling?9:8)&&clock.minute===(rolling?0:30);
 }
 export function managerReportWeek(now, timezone = 'UTC'){
  const local=managerLocalClock(now,timezone);
@@ -80,6 +82,20 @@ export function renderManagerWeeklyDigest({reportWeek,eligible=[],missing=0,loca
  '<p>'+t('Discuss possible explanations with the team.','Arutage võimalikke selgitusi tiimiga.')+'</p>'+
  '<a href="'+esc(link)+'">'+t('Open this report','Ava see aruanne')+'</a></body></html>';
 }
+function isAssignedReport(report){
+ return report?.groups?.length===1 && report.groups[0].key==='team';
+}
+export function managerWeeklyPackage(snapshot,link) {
+ if(!snapshot.teams.length || !snapshot.teams.every(t=>isAssignedReport(t.weekly)))return null;
+ const parts=snapshot.teams.map(({teamName,weekly},i)=>renderWorkPatternBrief28Email(weekly,{
+   teamName,teamLink:link,prefix:'team-'+i,
+ }));
+ const missing=snapshot.missingScopes.length ? '<p>'+(snapshot.locale==='et'?
+   'Osa tiimide mõõtmistest puudub.':'Some team measurements were unavailable.')+'</p>' : '';
+ return {attachments:parts.flatMap(p=>p.attachments),
+   html:'<!doctype html><html lang="'+(snapshot.locale==='et'?'et':'en')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0">'+
+    parts.map(p=>p.fragment).join('')+missing+'</body></html>'};
+}
 export function projectCurrentManagerDigest({record,user,assignments,teams,now=new Date()}){
  const period=managerDigestWeekRange(record?.weekKey);
  const snapshot=record?.digestSnapshot;
@@ -96,7 +112,8 @@ export function projectCurrentManagerDigest({record,user,assignments,teams,now=n
      validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
        orgId:user.orgId,teamId:scope.teamId,now}));
  };
- const teamReports=snapshot.teams.filter(valid).map(({teamName,findings,figures})=>({
+ const teamReports=snapshot.teams.filter(valid).map(({teamName,findings,figures,weekly})=>({
+   ...(isAssignedReport(weekly)?{weeklyHtml:renderWorkPatternBrief28Email(weekly,{teamName,embedded:false,hideLink:true}).html}:{}),
    teamName,findings:findings.map(({label,unit,baseline,current,question})=>({label,unit,baseline,current,question})),
    figures:figures.map(({label,unit,value})=>({label,unit,value})),
  }));
@@ -125,9 +142,10 @@ export async function readManagerDigest({user,weekKey}){
 export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options={}) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true'&&!options.forceDryRun)
    return {enabled:false,reason:'Waiting for customer HR sign-off and email QA'};
- const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select('_id settings.timezone').lean(),resolveOrgMinimum(orgId)]);
+ const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean(),resolveOrgMinimum(orgId)]);
  if(!org)return {enabled:false,reason:'No tenant'};
- if(!options.forceDryRun&&!isManagerDeliveryWindow(now,config.timezone))return {skipped:'outside tenant-local Monday 08:30'};
+ const rolling=org.settings?.rollingWorkPatternBriefEnabled===true;
+ if(!options.forceDryRun&&!isManagerDeliveryWindow(now,config.timezone,rolling))return {skipped:'outside tenant-local Monday '+(rolling?'09:00':'08:30')};
  const assignments=await ManagerAssignment.find({orgId,status:'active',weeklyEmailEnabled:true,acceptedAt:{$ne:null},
    revokedAt:null,$or:[{expiresAt:null},{expiresAt:{$gt:now}}]}).lean();
  const byUser=new Map();
@@ -136,16 +154,28 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
  for(const [managerUserId,scopes] of byUser) {
   const user=await User.findOne({_id:managerUserId,orgId,accountStatus:'active'}).select('_id orgId email accountStatus').lean();
   if(!user?.email)continue;
+  const previous=rolling ? await ManagerReportDelivery.findOne({
+   orgId,managerUserId,weekKey:managerReportWeek(new Date(+now-7*86400000),config.timezone),
+   status:{$in:['sent','delivered']},
+  }).select('digestSnapshot sentAt').lean() : null;
   const eligible=[],acceptedIds=[],missingIds=[],missingScopes=[];
   for(const scope of scopes){
    const team=await Team.findOne({_id:scope.teamId,orgId,isActive:{$ne:false}}).select('_id orgId name isActive metadata analyticsEnabled structure').lean();
    if(!validateTeamPermission({user,assignment:scope,team,orgId,teamId:scope.teamId,now}))continue;
+   let prepared;
+   if(rolling){
+    const prior=previous?.digestSnapshot?.teams.find(t=>id(t.assignmentId)===id(scope._id) &&
+      id(t.teamId)===id(team._id) && +previous.sentAt>=+scope.acceptedAt)?.weekly;
+    const weekly=await buildAssignedWeeklyReport({orgId,teamId:team._id,managerUserId,now,locale:config.locale,prior});
+    if(weekly)prepared={assignmentId:scope._id,teamId:team._id,teamName:team.name,findings:[],figures:[],weekly};
+   }else{
    const data=await getScopedTeamMeasurements({orgId,team,minimum:config.minimum,locale:config.locale,now});
    // The measurement service groups by UTC, but delivery is scheduled in the
    // tenant's zone. Never attach a previous UTC week's values to a newer label.
-   const prepared=data.eligible && data.points?.at(-1)?.date===weekKey
+   prepared=data.eligible && data.points?.at(-1)?.date===weekKey
      ? managerDigestTeam(data,scope,config.locale) : null;
-   if(prepared?.figures.length){eligible.push(prepared);acceptedIds.push(id(scope._id))}
+   }
+   if(prepared?.weekly||prepared?.figures.length){eligible.push(prepared);acceptedIds.push(id(scope._id))}
    else {missingIds.push(id(scope._id));missingScopes.push({assignmentId:scope._id,teamId:scope.teamId})}
   }
   if(!acceptedIds.length&&!missingIds.length)continue;
@@ -172,12 +202,14 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
   }
-  const digest=renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,
-    link:(process.env.FRONTEND_URL||'https://www.signaltrue.ai').replace(/\/$/,'')+'/app/manager?week='+encodeURIComponent(weekKey)+'#saved-report'});
+  const link=(process.env.FRONTEND_URL||'https://www.signaltrue.ai').replace(/\/$/,'')+'/app/manager?week='+encodeURIComponent(weekKey)+'#saved-report';
+  const packet=rolling?managerWeeklyPackage(snapshot,link):null;
+  const digest=packet?.html||renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,link});
   try{
-   const html=await supplement(digest,orgId,'manager',config.locale,config.timezone,scopes.map(s=>s.teamId),now);
+   const html=await supplement(digest,orgId,'manager',config.locale,config.timezone,eligible.map(s=>s.teamId),now);
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
+    ...(packet?{attachments:packet.attachments}:{}),
     subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'}]});
    if(result.error)throw new Error('provider_rejected');
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'sent',providerMessageId:result.data?.id,sentAt:new Date()}});
@@ -198,11 +230,11 @@ export function couldBeManagerDeliveryWindow(now=new Date()) {
 }
 export async function runScheduledManagerDigests(now=new Date()) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true')return {enabled:false};
- if(!couldBeManagerDeliveryWindow(now))return {results:[]};
- const orgs=await Organization.find(ACTIVE_ORG_FILTER).select('_id settings.timezone').lean();
+ if(!couldBeManagerDeliveryWindow(now)&&!couldBeManagerDeliveryWindow(new Date(+now-1800000)))return {results:[]};
+ const orgs=await Organization.find(ACTIVE_ORG_FILTER).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean();
  const results=[];
  for(const org of orgs){
-  if(isManagerDeliveryWindow(now,org.settings?.timezone||'UTC'))
+  if(isManagerDeliveryWindow(now,org.settings?.timezone||'UTC',org.settings?.rollingWorkPatternBriefEnabled))
    results.push({orgId:id(org._id),result:await deliverManagerDigestsForOrg(org._id,now)});
  }
  return {results};

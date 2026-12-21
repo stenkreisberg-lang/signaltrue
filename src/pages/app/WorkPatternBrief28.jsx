@@ -12,6 +12,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../utils/api';
 import AppShell from '../../components/app/AppShell';
 import './WorkPatternBrief28.css';
+import WeeklyComparisons, { WeeklyResponse } from './WeeklyComparisons';
 
 const names = {
   teams_sent: [
@@ -190,6 +191,7 @@ export function WorkPatternBrief28({
   archiveRestricted = false,
   activity = false,
   calendarDiagnostics,
+  actionStatus,
 }) {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState('');
@@ -428,8 +430,16 @@ export function WorkPatternBrief28({
             <div>
               <dt>{t('Järgmine samm', 'Next step')}</dt>
               <dd>{decision.action}</dd>
+              {decision.goal && (
+                <dd>
+                  {decision.goal} · {t('Kontroll', 'Review')} {date(decision.reviewDate, true)}
+                </dd>
+              )}
             </div>
           </dl>
+          {actionStatus && !supportPreview && !activity && selected.key === 'organisation' && (
+            <WeeklyResponse key={report.id} id={report.id} initial={actionStatus} t={t} />
+          )}
           <div className="wp28-decision-links">
             {!['stable', 'watch', 'limited'].includes(decision.kind) && (
               <Link
@@ -462,6 +472,7 @@ export function WorkPatternBrief28({
             )}
           </div>
         </section>
+        {!overview && !filter && <WeeklyComparisons group={selected} t={t} fmt={fmt} />}
         {!overview && (
           <nav className="wp28-filters" aria-label={t('Mõõdikute valik', 'Choose metrics')}>
             {tabs.map(([key, Icon, label]) => (
@@ -495,7 +506,9 @@ export function WorkPatternBrief28({
                 '',
                 '',
               ];
-              const label = t(labelEt, labelEn);
+              const label = metric.availability
+                ? t('Koosolekuvaba aeg (90+ min)', 'Meeting-free time (90+ min)')
+                : t(labelEt, labelEn);
               return (
                 <article className="wp28-row" key={metric.key}>
                   <div>
@@ -505,7 +518,19 @@ export function WorkPatternBrief28({
                         <Info size={14} aria-hidden />
                         {t('Mida see tähendab?', 'What does this mean?')}
                       </summary>
-                      <p>{t(helpEt, helpEn)}</p>
+                      <p>
+                        {metric.availability
+                          ? t(
+                              'Tööajal on arvestatud ka esimesele koosolekule eelnevat ja viimasele järgnevat aega. See ei mõõda keskendumist.',
+                              'Includes open time before the first and after the last meeting in working hours. This does not measure focus.'
+                            )
+                          : t(helpEt, helpEn)}
+                      </p>
+                      {metric.availability && !metric.availability.full && (
+                        <p>
+                          {t('Ainult koosolekutega päevad.', 'Only days with observed meetings.')}
+                        </p>
+                      )}
                       {!withheld && metric.contributors != null && (
                         <p>
                           {t('Andmed olemas', 'Data available')}: {metric.contributors}/
@@ -542,6 +567,13 @@ export function WorkPatternBrief28({
                       </span>
                     )}
                     {status(metric) && <span>{status(metric)}</span>}
+                    {!withheld && metric.comparison28 && (
+                      <span>
+                        {t('4 nädala keskmised', 'Four-week averages')}:{' '}
+                        {fmt(metric.comparison28.previous, metric.unit)} →{' '}
+                        {fmt(metric.comparison28.current, metric.unit)}
+                      </span>
+                    )}
                     {!withheld && metric.baseline != null && (
                       <span>
                         {t('Oma võrdlus', 'Own baseline')}: {fmt(metric.baseline, metric.unit)}
@@ -684,7 +716,7 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
         </Link>
         <h1 className="font-bold">Weekly email preview · live data · no dispatch</h1>
         <p>
-          HR recipients {c.recipients} · Founder QA{' '}
+          Approved recipients {c.recipients} · Founder QA{' '}
           {c.qaConfigured ? 'configured' : 'check settings'} · Previous delivery{' '}
           {c.previousDelivery} · Previous QA copy {c.previousCopy}
         </p>
@@ -693,12 +725,18 @@ export default function WeeklyBriefEntry({ Legacy, overview = false }) {
           {c.mailEnabled ? 'enabled' : 'disabled'} · Enabled directory members{' '}
           {c.enabledMembers ?? '?'}/{c.mapped ?? '?'}
         </p>
+        {c.mailEnabled && (
+          <p>
+            Outlook mailboxes checked in the last day {c.mailCoverage?.checked ?? '?'} · Full week
+            collected {c.mailCoverage?.complete ?? '?'}
+          </p>
+        )}
         {c.calculation && (
           <p>
             Current calculation · Unique meetings {c.calculation.meetings ?? '—'} · Scheduled
             participant-hours {c.calculation.scheduled ?? '—'} · Recurring participant-hours{' '}
             {c.calculation.recurring ?? '—'} · Back-to-back transitions{' '}
-            {c.calculation.transitions ?? '—'} · Calendar gaps of 90+ min{' '}
+            {c.calculation.transitions ?? '—'} · Open time (90+ min) per contributor{' '}
             {c.calculation.gaps ?? '—'} h · Messages {c.calculation.messages ?? '—'} · After hours{' '}
             {c.calculation.late ?? '—'}
           </p>

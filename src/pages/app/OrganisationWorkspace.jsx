@@ -232,7 +232,7 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
   const eligibleRecipients = people.filter(
     (p) =>
       p.accountStatus === 'active' &&
-      ['hr_admin', 'admin', 'org_admin', 'master_admin'].includes(p.role)
+      ['hr_admin', 'admin', 'org_admin', 'master_admin', 'executive'].includes(p.role)
   );
   const saveRecipients = () =>
     execute(
@@ -498,7 +498,7 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
             <h2 className="text-xl font-bold">{t('Who receives the weekly HR report?')}</h2>
             <p className="text-sm text-slate-600">
               {t(
-                'Choose the active administrators who receive the weekly organisation report. Team managers receive separate reports for the teams they have accepted.'
+                'Choose the active administrators and executives who receive the weekly organisation report. Team managers receive separate reports for the teams they have accepted.'
               )}
               {data.organisation.weeklyQualityCopyEnabled && (
                 <>
@@ -537,7 +537,7 @@ export default function OrganisationWorkspace({ locale = 'en' }) {
             {!eligibleRecipients.length && (
               <p className="text-sm text-amber-800">
                 {t(
-                  'No active administrative accounts are eligible. Confirm HR access before enabling delivery.'
+                  'No active administrators or executives are eligible. Confirm HR access before enabling delivery.'
                 )}
               </p>
             )}

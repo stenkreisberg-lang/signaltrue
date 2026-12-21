@@ -728,7 +728,7 @@ async function main() {
       // See backend/services/weeklyEmailScheduler.js for full documentation.
       const { initWeeklyEmailScheduler } = await import('./services/weeklyEmailScheduler.js');
       initWeeklyEmailScheduler();
-      // Manager Intelligence: poll local Monday 08:30 tenant windows. The
+      // Monday local time: 09:00 for rolling reports, 08:30 for legacy digests. The
       // delivery service enforces appointment, opt-in, coverage, privacy and
       // idempotency; it remains disabled until explicitly feature-flagged.
       cron.schedule('* * * * *', async () => {

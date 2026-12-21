@@ -186,12 +186,12 @@ const estonian = {
   'Check messaging and calendar coverage': 'Kontrolli sõnumite ja kalendri andmekatvust',
   'HR weekly report recipients': 'Personaliosakonna nädalaaruande saajad',
   'Who receives the weekly HR report?': 'Kes saavad personaliosakonna nädalaaruande?',
-  'Choose the active administrators who receive the weekly organisation report. Team managers receive separate reports for the teams they have accepted.':
-    'Vali aktiivsed administraatorid, kes saavad organisatsiooni nädalaaruande. Tiimijuht saab eraldi aruande tiimi kohta, mille kutse ta on vastu võtnud.',
+  'Choose the active administrators and executives who receive the weekly organisation report. Team managers receive separate reports for the teams they have accepted.':
+    'Vali aktiivsed administraatorid ja juhtkonna liikmed, kes saavad organisatsiooni nädalaaruande. Tiimijuht saab eraldi aruande tiimi kohta, mille kutse ta on vastu võtnud.',
   'When the organisation report is sent, the designated SignalTrue administrator also receives a copy for quality review.':
     'Kui organisatsiooni aruanne saadetakse välja, saab määratud SignalTrue administraator kvaliteedikontrolliks sama aruande koopia.',
-  'No active administrative accounts are eligible. Confirm HR access before enabling delivery.':
-    'Sobivaid aktiivseid administraatoreid pole. Enne saatmise lubamist kontrolli personaliosakonna ligipääsu.',
+  'No active administrators or executives are eligible. Confirm HR access before enabling delivery.':
+    'Sobivaid administraatoreid ega juhtkonna liikmeid pole. Enne saatmise lubamist kontrolli personaliosakonna ligipääsu.',
   'Recipients reviewed': 'Saajad on üle vaadatud',
   'Not explicitly reviewed. Delivery falls back to active HR administrator accounts only.':
     'Saajate nimekiri on kinnitamata. Vaikimisi saadetakse aruanne aktiivsetele personalihalduse õigusega kontodele.',

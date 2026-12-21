@@ -16,6 +16,7 @@ const digestFindingSchema = new mongoose.Schema({
 const digestTeamSchema = new mongoose.Schema({
   ...digestScopeSchema.obj,
   teamName: String,
+  weekly: { type: mongoose.Schema.Types.Mixed, default: undefined },
   findings: { type: [digestFindingSchema], default: undefined },
   figures: { type: [digestFigureSchema], default: undefined },
 }, { _id: false });
