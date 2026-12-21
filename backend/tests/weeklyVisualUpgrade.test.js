@@ -1,6 +1,9 @@
 import { test, expect } from '@jest/globals';
 import { rollingReportingWeeks } from '../utils/reportingPeriods.js';
-import { buildRollingWorkPatternSeries } from '../services/workPatternBrief28.js';
+import {
+  buildRollingWorkPatternSeries,
+  priorCalendarAction,
+} from '../services/workPatternBrief28.js';
 import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 import { clientWorkPatternGroup } from '../services/workPatternDecision.js';
 import { comparisonRows, followUp } from '../services/weeklyComparison.js';
@@ -217,4 +220,97 @@ test('fewer hours with persistent short gaps leads to one measurable calendar ch
   expect(pattern(1, 1).metricKey).not.toBe('back_to_back');
   expect(pattern(0, 0).metricKey).not.toBe('back_to_back');
   expect(pattern(10, 12).headline).toContain('more back-to-back');
+});
+
+test('legacy follow-up restores the issued instruction, with figures only from the current series', () => {
+  const historical = {
+    key: 'organisation',
+    nextStep: 'meeting_hours',
+    nextAction:
+      'Review the rise in meeting time with the team lead. Pick one recurring meeting to shorten and check again in a week.',
+    metrics: [
+      {
+        key: 'meeting_hours',
+        current: 27,
+        previous: 14,
+        contributors: 4,
+        unit: 'h',
+        status: 'comparable',
+      },
+    ],
+  };
+  const prior = {
+    calendarRevision: 2,
+    payload: {
+      periodEnd: weeks.at(-1).start,
+      latestWeekStart: weeks.at(-2).start,
+      locale: 'en',
+      groups: [historical],
+    },
+  };
+  const current = { ...group, protectedMinimum: 2 };
+  const action = priorCalendarAction(prior, current, 2, 'en');
+  expect(action).toMatchObject({
+    key: 'meeting_hours',
+    before: 1,
+    after: 2,
+    unit: 'h',
+    recalculated: true,
+    status: 'unconfirmed',
+  });
+  expect(action.action).toContain('reviews recurring meetings');
+  expect(action.goalMet).toBeUndefined();
+  expect(
+    renderWorkPatternBrief28Email({ ...report, groups: [{ ...current, followUp: action }] }).html
+  ).toContain('Both weeks were recalculated');
+  expect(priorCalendarAction(prior, current, 3, 'en')).toBeNull();
+  expect(priorCalendarAction(prior, current, 2, 'et')).toBeNull();
+  expect(priorCalendarAction(prior, { ...current, key: 'team' }, 2, 'en')).toBeNull();
+  const dropped = {
+    ...current,
+    metrics: [{ ...current.metrics[0], status: 'different_coverage' }],
+  };
+  expect(priorCalendarAction(prior, dropped, 2, 'en').after).toBeUndefined();
+  historical.nextAction = 'Arbitrary text must not appear';
+  expect(priorCalendarAction(prior, current, 2, 'en')).toBeNull();
+});
+
+test('legacy focus recommendation remains intact when a newer combined rule would fire', () => {
+  const archived = {
+    key: 'organisation',
+    nextAction: 'prior',
+    metrics: [
+      {
+        key: 'meeting_hours',
+        previous: 12,
+        current: 11,
+        contributors: 3,
+        unit: 'h',
+        status: 'comparable',
+      },
+      {
+        key: 'focus_time',
+        previous: 5,
+        current: 4,
+        contributors: 3,
+        unit: 'h',
+        status: 'comparable',
+      },
+      {
+        key: 'back_to_back',
+        previous: 30,
+        current: 31,
+        contributors: 3,
+        unit: 'count',
+        status: 'comparable',
+      },
+    ],
+  };
+  const decision = clientWorkPatternGroup(archived, 'et').decision;
+  expect(decision.metricKey).toBe('focus_time');
+  expect(decision.action).toContain('proovib koos tiimiga');
+  expect(
+    clientWorkPatternGroup({ ...archived, comparison: { roles: [], departments: [] } }, 'et')
+      .decision.action
+  ).not.toEqual(decision.action);
 });

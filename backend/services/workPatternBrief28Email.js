@@ -99,6 +99,14 @@ export function renderWorkPatternBrief28Email(
           skipped: t('Tegevust ei alustatud.', 'Action skipped.'),
         }[followUp.status] || t('Tegevuse alustamine on kinnitamata.', 'Action not confirmed.')
       ) +
+      (followUp.recalculated
+        ? note(
+            t(
+              'Mõlema nädala näitajad on arvutatud sama rühma kohta. Varasema aruande arvud võivad erineda.',
+              'Both weeks were recalculated for the same group. The figures may differ from the earlier report.'
+            )
+          )
+        : '') +
       (Number.isFinite(followUp.after)
         ? p(
             label(followUp) +
