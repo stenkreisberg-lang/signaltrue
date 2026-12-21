@@ -189,6 +189,16 @@ test('verified mail data gets its own trend, missing coverage does not become ze
   });
   expect(html).toContain('cid:weekly-communication');
   expect(html).toContain('Outlook · sent emails');
+  expect(html.match(/Outlook mailboxes 2/g)).toHaveLength(1);
+  expect(html).toContain('only weeks with complete data for every eligible mailbox');
+  expect(html).not.toContain('Outlook Mail 2/2');
+  const et = renderWorkPatternBrief28Email({
+    ...report,
+    locale: 'et',
+    groups: [{ ...group, metrics: [...group.metrics, ...mail] }],
+  });
+  expect(et.html).toContain('Outlooki postkaste 2');
+  expect(et.html).toContain('terve nädala kohta');
   expect(html).not.toContain('Outlook email data is unavailable');
   expect(
     mailEvidence({ ...input, events: mailEvents, cursors: cursors.slice(1) }).every(

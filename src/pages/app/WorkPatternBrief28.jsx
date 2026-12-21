@@ -279,6 +279,13 @@ export function WorkPatternBrief28({
           (filter === 'meeting_hours' && ['recurring_hours', 'back_to_back'].includes(key)) ||
           (filter === 'email' && key.startsWith('email_'))
       );
+  const mail = metrics.find(
+    (m) =>
+      m.key.startsWith('email_') &&
+      Number.isFinite(m.current) &&
+      m.status !== 'review' &&
+      !m.points.at(-1)?.flagged
+  );
   const scope = labels[selected.key];
   const pageLink =
     '/app/latest-brief?' +
@@ -531,13 +538,15 @@ export function WorkPatternBrief28({
                           {t('Ainult koosolekutega päevad.', 'Only days with observed meetings.')}
                         </p>
                       )}
-                      {!withheld && metric.contributors != null && (
-                        <p>
-                          {t('Andmed olemas', 'Data available')}: {metric.contributors}/
-                          {metric.population}
-                          {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
-                        </p>
-                      )}
+                      {!withheld &&
+                        !metric.key.startsWith('email_') &&
+                        metric.contributors != null && (
+                          <p>
+                            {t('Andmed olemas', 'Data available')}: {metric.contributors}/
+                            {metric.population}
+                            {metric.sources.length ? ' · ' + metric.sources.join(' / ') : ''}
+                          </p>
+                        )}
                       {!withheld && metric.teamsBreakdown && (
                         <p>
                           {t('Vestlused', 'Chats')} {fmt(metric.teamsBreakdown.chat, 'count')} ·{' '}
@@ -597,6 +606,19 @@ export function WorkPatternBrief28({
               <strong>{selected.teamsWeekend28}</strong>
             </p>
           )}
+        {!overview && mail && (
+          <p className="wp28-activity">
+            {Number.isSafeInteger(mail.population) && mail.population > 0 && (
+              <strong>
+                {t('Outlooki postkaste ', 'Outlook mailboxes ') + mail.population + '. '}
+              </strong>
+            )}
+            {t(
+              'E-kirjade arvu näitame ainult siis, kui kõigi arvestusse kaasatud postkastide andmed on olemas terve nädala kohta. Kriips tähistab puuduvat või privaatsuse kaitseks peidetud näitajat.',
+              'Email figures cover only weeks with complete data for every eligible mailbox. A dash means the figure is unavailable or withheld for privacy.'
+            )}
+          </p>
+        )}
         {!overview && !filter && !selected.metrics.some((m) => m.key.startsWith('email_')) && (
           <p>
             {t(
