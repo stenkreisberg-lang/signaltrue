@@ -82,7 +82,7 @@ export function renderWorkPatternBrief28Email(
   );
   const review = d.metricKey
     ? p(
-        t('Tiimijuht hindab tulemust ', 'Team lead to review on ') +
+        t('Tulemuse ülevaatus · ', 'Team lead to review on ') +
           date(nextReview(report.periodEnd, report.timezone), true) +
           '. ' +
           planGoal(d.metricKey, report.locale),
@@ -196,11 +196,18 @@ export function renderWorkPatternBrief28Email(
   const coverage = [
     ...new Set(
       metrics
-        .filter((m) => m.sources.length && Number.isFinite(m.contributors))
+        .filter(
+          (m) => !m.key.startsWith('email_') && m.sources.length && Number.isFinite(m.contributors)
+        )
         .map((m) => m.sources.join(' / ') + ' ' + m.contributors + '/' + m.population)
     ),
   ];
-  const mail = metrics.some((m) => m.key.startsWith('email_') && Number.isFinite(m.current));
+  // Senders, recipients and people who replied are different subsets of the
+  // same mailboxes. Only a fully covered week can have a released value.
+  const mail = metrics.find((m) => m.key.startsWith('email_') && Number.isFinite(m.current));
+  if (Number.isSafeInteger(mail?.population) && mail.population > 0) {
+    coverage.push(t('Outlooki postkaste ', 'Outlook mailboxes ') + mail.population);
+  }
   const calendarNote = free
     ? free.full
       ? t(
@@ -219,7 +226,12 @@ export function renderWorkPatternBrief28Email(
     heading(t('Andmeallikad', 'Coverage')) +
     note(coverage.join(' · ')) +
     (mail
-      ? ''
+      ? note(
+          t(
+            'E-kirjade arvu näitame ainult siis, kui kõigi arvestusse kaasatud postkastide andmed on olemas terve nädala kohta.',
+            'Email figures cover only weeks with complete data for every eligible mailbox.'
+          )
+        )
       : note(
           t(
             'Outlooki e-kirjade kohta andmed puuduvad. Sõnumite näitaja e-kirju ei sisalda.',

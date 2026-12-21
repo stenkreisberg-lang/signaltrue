@@ -144,7 +144,15 @@ test('a protected issue opens a clearly labelled recalculation without linking b
 test('Outlook counts never acquire an hours suffix and absent data stays unavailable', async () => {
   const metrics = [
     ...group.metrics,
-    { key: 'email_sent', current: 137, points, unit: 'count' },
+    {
+      key: 'email_sent',
+      current: 137,
+      points,
+      unit: 'count',
+      population: 38,
+      contributors: 36,
+      sources: ['Outlook Mail'],
+    },
     { key: 'email_after_hours_count', current: 26, points, unit: 'count' },
     { key: 'email_received', current: null, points, status: 'unavailable', unit: 'count' },
   ];
@@ -156,6 +164,9 @@ test('Outlook counts never acquire an hours suffix and absent data stays unavail
   expect(screen.getByText('26')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Outlook · emails sent after hours' })).toBeVisible();
   expect(screen.queryByText('137 h')).toBeNull();
+  expect(screen.getByText('Outlook mailboxes 38.')).toBeVisible();
+  expect(screen.queryByText(/Data available: 36\/38/)).toBeNull();
+  expect(screen.getByText(/complete data for every eligible mailbox/)).toBeVisible();
   expect(screen.getAllByText('Insufficient data').length).toBeGreaterThan(0);
 });
 
