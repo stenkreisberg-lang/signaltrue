@@ -615,6 +615,61 @@ export async function buildAssignedWeeklyReport({
   };
 }
 
+// Called only for a confirmed dispatch of the immediately preceding issue.
+// Recover only a fixed calendar instruction when the saved category agrees
+// with the old renderer. Never copy free text, archived numbers or groups.
+// The comparison uses two points from the *current* authorised report.
+export function priorCalendarAction(prior, current, minimum, locale) {
+  const priorGroup = prior?.payload?.groups?.find((g) => g.key === 'organisation');
+  if (
+    prior?.calendarRevision !== 2 ||
+    prior.payload?.locale !== locale ||
+    !priorGroup ||
+    priorGroup.plan ||
+    priorGroup.comparison ||
+    priorGroup.calendarReview ||
+    !Array.isArray(priorGroup.metrics) ||
+    current.key !== 'organisation' ||
+    !(current.protectedMinimum >= minimum) ||
+    (priorGroup.protectedMinimum != null && priorGroup.protectedMinimum < minimum)
+  )
+    return null;
+  const key = priorGroup.nextStep;
+  if (
+    !['meeting_hours', 'focus_time'].includes(key) ||
+    priorGroup.nextAction !== ACTION_TEXT[key][locale === 'et' ? 0 : 1]
+  )
+    return null;
+  const issued = clientWorkPatternGroup(priorGroup, locale);
+  const old = issued.metrics.find((m) => m.key === key);
+  const metric = current.metrics.find((m) => m.key === key);
+  if (
+    issued.decision.metricKey !== key ||
+    !(old?.contributors >= minimum) ||
+    !(metric?.contributors >= minimum) ||
+    metric.unit !== 'h' ||
+    old.unit !== 'h' ||
+    +new Date(prior.payload.periodEnd) !== +new Date(metric.points?.at(-1)?.start) ||
+    +new Date(prior.payload.latestWeekStart) !== +new Date(metric.points?.at(-2)?.start)
+  )
+    return null;
+  const action = { key, action: issued.decision.action, status: 'unconfirmed' };
+  if (
+    metric.status !== 'comparable' ||
+    !metric.points.at(-1).continuous ||
+    !Number.isFinite(metric.previous) ||
+    !Number.isFinite(metric.current)
+  )
+    return action;
+  return {
+    ...action,
+    recalculated: true,
+    before: metric.previous,
+    after: metric.current,
+    unit: metric.unit,
+  };
+}
+
 async function generatePayload(org, reference, audit = false) {
   const schedule = {
     timezone: org.settings?.timezone || 'UTC',
@@ -746,7 +801,9 @@ async function generatePayload(org, reference, audit = false) {
   const main = groups[0];
   main.comparison = comparisonRows(main, leadership, remainder, teams, minimum);
   const prior = await SavedBrief.findOne({ orgId: org._id, periodEnd: weeks.at(-1).start })
-    .select('payload.groups payload.locale actionStatus')
+    .select(
+      'payload.groups payload.locale payload.periodEnd payload.latestWeekStart calendarRevision actionStatus'
+    )
     .lean();
   if (
     prior &&
@@ -756,7 +813,8 @@ async function generatePayload(org, reference, audit = false) {
       status: 'sent',
     }))
   ) {
-    main.followUp = followUp(prior, main, minimum, locale);
+    main.followUp =
+      followUp(prior, main, minimum, locale) || priorCalendarAction(prior, main, minimum, locale);
   }
   const decision = clientWorkPatternGroup(main, locale).decision;
   if (decision.metricKey) main.plan = { key: decision.metricKey, action: decision.action };

@@ -93,6 +93,14 @@ export default function WeeklyComparisons({ group, t, fmt }) {
                 ? t('Tegevust ei alustatud.', 'Action skipped.')
                 : t('Alustamine kinnitamata.', 'Action not confirmed.')}
           </p>
+          {followUp.recalculated && (
+            <p>
+              {t(
+                'Mõlema nädala näitajad on arvutatud sama rühma kohta. Varasema aruande arvud võivad erineda.',
+                'Both weeks were recalculated for the same group. The figures may differ from the earlier report.'
+              )}
+            </p>
+          )}
           {Number.isFinite(followUp.after) ? (
             <p>
               <strong>

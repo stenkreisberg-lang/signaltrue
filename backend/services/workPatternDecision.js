@@ -26,7 +26,7 @@ export const workPatternLabels = {
 
 // One interpretation for the email, overview and archive. Use only a previous
 // value that the data builder has explicitly marked as comparable.
-export function describeWorkPatternDecision(group, locale) {
+export function describeWorkPatternDecision(group, locale, legacy = false) {
   const t = (et, en) => text(locale, et, en);
   const number = new Intl.NumberFormat(locale === 'et' ? 'et-EE' : 'en-GB', {
     maximumFractionDigits: 1,
@@ -115,6 +115,7 @@ export function describeWorkPatternDecision(group, locale) {
   const gaps = comparable.find((m) => m.key === 'focus_time');
   const lateShare = comparable.find((m) => m.key === 'after_hours' && m.current - m.previous >= 2);
   if (
+    !legacy &&
     meeting &&
     gaps &&
     gaps.previous - gaps.current >= thresholds.focus_time &&
@@ -168,6 +169,7 @@ export function describeWorkPatternDecision(group, locale) {
     transitions.previous >= 10 &&
     Math.abs(transitions.current - transitions.previous) < transitions.previous * 0.1;
   if (
+    !legacy &&
     meeting &&
     meeting.previous - meeting.current >= thresholds.meeting_hours &&
     (moreShortGaps || steadyShortGaps)
@@ -232,10 +234,15 @@ export function describeWorkPatternDecision(group, locale) {
           'Kas tööpäeva jooksul jäi pikemate ülesannete jaoks piisavalt aega? Kalendrist ei selgu, kuidas vaba aega kasutati.',
           'Was there enough time for longer tasks? The calendar cannot show how people used these blocks.'
         ),
-        action: t(
-          'Tiimijuht lepib tiimiga kokku ühe vähemalt 90-minutilise koosolekuvaba aja.',
-          'The team lead protects one shared meeting-free block of at least 90 minutes.'
-        ),
+        action: legacy
+          ? t(
+              'Tiimijuht proovib koos tiimiga üht ühist koosolekuvaba aega ja vaatab järgmises aruandes, kas pikemaid vahesid tekkis juurde.',
+              'The team lead tries one shared meeting-free block and checks next week for longer calendar gaps.'
+            )
+          : t(
+              'Tiimijuht lepib tiimiga kokku ühe vähemalt 90-minutilise koosolekuvaba aja.',
+              'The team lead protects one shared meeting-free block of at least 90 minutes.'
+            ),
       },
       email_after_hours: {
         meaning: t(
@@ -409,7 +416,11 @@ export function clientWorkPatternGroup(group, locale) {
       };
     }),
   };
-  return { ...clean, decision: describeWorkPatternDecision(clean, locale) };
+  // The earlier renderer ranked individual signals. Opening a dated link
+  // must not replace the recommendation with a newly introduced rule.
+  const legacy =
+    group.key === 'organisation' && !!group.nextAction && !group.comparison && !group.plan;
+  return { ...clean, decision: describeWorkPatternDecision(clean, locale, legacy) };
 }
 
 export function clientWorkPatternReport(report) {
