@@ -122,7 +122,15 @@ export function renderWorkPatternBrief28Email(
             )
           )
         : note(t('Võrreldav tulemus veel puudub.', 'No comparable result yet.')))
-    : '';
+    : d.metricKey
+      ? heading(t('Eelmise nädala soovitus', 'Last week’s recommendation')) +
+        note(
+          t(
+            'Varasema soovituse kohta pole võrreldavat tulemust. Selle nädala soovitus annab aluse järgmiseks võrdluseks.',
+            'No comparable result is available for a prior recommendation. This week’s action sets the baseline for the next report.'
+          )
+        )
+      : '';
   const compare = metrics.filter(
     (m) =>
       m.comparison28 &&

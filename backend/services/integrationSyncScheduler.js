@@ -54,6 +54,7 @@ let microsoftReconciliationInFlight = null;
 export function scheduleIntegrationJobs() {
   setTimeout(refreshDirectories, 10000).unref();
   cron.schedule('47 * * * *', refreshDirectories);
+  if (process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) setTimeout(syncApprovedMail, 30000).unref();
   cron.schedule('4-59/5 * * * *', syncApprovedMail);
   console.log('📅 Scheduling integration sync and metric jobs...');
 

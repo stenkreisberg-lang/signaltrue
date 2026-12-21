@@ -53,6 +53,7 @@ test('four continuous points, equivalent 28-day periods and measured open blocks
   expect(free.availability.current.minutes).toEqual([240, 0, 0, 0, 720]);
   const clean = clientWorkPatternGroup(group, 'en');
   expect(clean.decision.metricKey).toBe('focus_time');
+  expect(renderWorkPatternBrief28Email(report).html).toContain('No comparable result is available');
   expect(clean.decision.evidence).toContain('1 h → 2 h');
   expect(clean.decision.evidence).toContain('7 h → 6 h');
   expect(JSON.stringify(clean)).not.toMatch(/basisKey|actorUserId|protectedMinimum/);
@@ -78,13 +79,11 @@ test('only proven empty days count, absences are excluded and changed workday co
     metadata: { isOutOfOffice: true, durationMinutes: 480 },
   };
   expect(availability({ ...args, rows: [absence] }).value).toBeNull();
-  const extra = events
-    .slice(-2)
-    .map((e) => ({
-      ...e,
-      externalId: e.externalId + '-extra',
-      timestamp: new Date(+e.timestamp + 86400000),
-    }));
+  const extra = events.slice(-2).map((e) => ({
+    ...e,
+    externalId: e.externalId + '-extra',
+    timestamp: new Date(+e.timestamp + 86400000),
+  }));
   const mixed = buildRollingWorkPatternSeries({ ...input, events: [...events, ...extra] })
     .metrics[1];
   expect(mixed.points.at(-1).continuous).toBe(false);
@@ -193,4 +192,29 @@ test('verified mail data gets its own trend, missing coverage does not become ze
       (m) => m.current == null
     )
   ).toBe(true);
+});
+
+test('fewer hours with persistent short gaps leads to one measurable calendar change', () => {
+  const pattern = (previous, current, status = 'comparable', locale = 'en') =>
+    clientWorkPatternGroup(
+      {
+        key: 'organisation',
+        metrics: [
+          { key: 'meeting_hours', previous: 14.2, current: 12.9, status: 'comparable', unit: 'h' },
+          { key: 'back_to_back', previous, current, status, unit: 'count' },
+        ],
+      },
+      locale
+    ).decision;
+  const decision = pattern(67, 66);
+  expect(decision.metricKey).toBe('back_to_back');
+  expect(decision.evidence).toContain('14.2 h → 12.9 h');
+  expect(decision.evidence).toContain('67 → 66');
+  expect(decision.action).toContain('ten minutes');
+  expect(pattern(67, 66, 'comparable', 'et').action).toContain('Tiimijuht');
+  expect(pattern(67, 66, 'different_coverage').metricKey).not.toBe('back_to_back');
+  expect(pattern(67, 50).metricKey).not.toBe('back_to_back');
+  expect(pattern(1, 1).metricKey).not.toBe('back_to_back');
+  expect(pattern(0, 0).metricKey).not.toBe('back_to_back');
+  expect(pattern(10, 12).headline).toContain('more back-to-back');
 });

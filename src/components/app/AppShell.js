@@ -199,7 +199,9 @@ export default function AppShell({
     localStorage.removeItem('impersonation_token');
     localStorage.removeItem('impersonation_org');
     localStorage.removeItem('user');
-    navigate('/superadmin');
+    localStorage.removeItem('orgId');
+    localStorage.removeItem('teamId');
+    navigate('/superadmin', { replace: true });
   };
 
   const logout = () => {

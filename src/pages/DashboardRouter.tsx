@@ -115,7 +115,9 @@ const ImpersonationBanner: React.FC = () => {
     localStorage.removeItem('impersonation_token');
     localStorage.removeItem('impersonation_org');
     localStorage.removeItem('user');
-    navigate('/superadmin');
+    localStorage.removeItem('orgId');
+    localStorage.removeItem('teamId');
+    navigate('/superadmin', { replace: true });
   };
 
   return (
@@ -262,6 +264,10 @@ const DashboardRouter: React.FC = () => {
 
   // Route based on role and onboarding status
   const { role, connectionsAuthorized, setup } = status;
+
+  if (role === 'master_admin' && !status.orgId) {
+    return <CompleteDashboardRedirect home="/superadmin" />;
+  }
 
   // HR Admin Flow
   if (role === 'hr_admin') {

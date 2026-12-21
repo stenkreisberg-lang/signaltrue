@@ -144,7 +144,11 @@ router.get('/work-patterns-28', requireCurrentUserRoles([...DASHBOARD_ROLES,'org
     const minimum=reportingMinimum(org.settings?.minTeamSize);
     const archiveRestricted = currentPeriod && !preview && !req.query.format &&
       publishable(report,minimum).privacyRestricted === true;
-    if (!activity && archiveRestricted) {
+    // The bare dashboard can show the new breakdowns for an older-format
+    // current issue. Explicit report links and email exports stay archived.
+    const needsLatestBreakdown = currentPeriod && !requested && !preview && !req.query.format &&
+      report.groups?.[0]?.key === 'organisation' && !report.groups[0].comparison;
+    if (!activity && (archiveRestricted || needsLatestBreakdown)) {
       // A clearly marked fresh view, never write over the signed issue.
       activity=true;
     }
