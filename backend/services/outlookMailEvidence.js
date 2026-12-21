@@ -249,26 +249,57 @@ export async function readMailSeries(
       eligible: true,
       checked: { $gt: new Date(Date.now() - 86400000) },
     }).lean();
-    if (cursors.length < minimum) return [];
+    if (cursors.length !== users.length || cursors.some((c) => c.failed || !c.from || !c.until))
+      return [];
     if (teamId) {
       const verified = new Map(users.map((u) => [id(u._id), u.hrStructure?.teamVerifiedAt]));
       for (const c of cursors)
         if (verified.get(id(c.actorUserId)) > c.from) c.from = verified.get(id(c.actorUserId));
     }
-    const events = await MailItem.find({
+    // An incomplete week is withheld by mailEvidence. Do not fetch rows for
+    // such weeks unless needed to establish direct replies in a complete one.
+    const complete = weeks.filter(({ start, end }) =>
+      cursors.every((c) => c.from <= start && c.until >= end)
+    );
+    if (!complete.length || complete.at(-1) !== weeks.at(-1)) return [];
+    const start = +complete[0].start;
+    const since = cursors.every((c) => +c.from <= start - replyWindow)
+      ? start - replyWindow
+      : start;
+    const query = MailItem.find({
       orgId,
       tenantHash,
       ...(teamId ? { teamId } : {}),
       actorUserId: { $in: cursors.map((c) => c.actorUserId) },
-      timestamp: { $gte: new Date(+weeks[0].start - replyWindow), $lt: weeks.at(-1).end },
+      timestamp: { $gte: new Date(since), $lt: weeks.at(-1).end },
     })
       .select(
         'actorUserId teamId eventType timestamp isExternal responseKey threadIdHash messageIdHash'
       )
       .limit(100001)
       .maxTimeMS(8000)
-      .lean();
-    if (events.length > 100000) return [];
+      .lean()
+      .cursor({ batchSize: 500 });
+    const events = [];
+    const actors = new Map(cursors.map((c) => [id(c.actorUserId), id(c.actorUserId)]));
+    const teamsById = new Map(cursors.map((c) => [id(c.teamId), id(c.teamId)]));
+    for await (const row of query) {
+      if (events.length >= 100000) return [];
+      const actor = actors.get(id(row.actorUserId));
+      const team = teamsById.get(id(row.teamId));
+      if (!actor || !team) continue;
+      events.push({
+        _id: row._id,
+        actorUserId: actor,
+        teamId: team,
+        timestamp: row.timestamp,
+        eventType: row.eventType,
+        isExternal: row.isExternal,
+        responseKey: row.responseKey,
+        threadIdHash: row.responseKey ? row.threadIdHash : undefined,
+        messageIdHash: row.responseKey ? row.messageIdHash : undefined,
+      });
+    }
     const metrics = mailEvidence({
       events,
       cursors,
