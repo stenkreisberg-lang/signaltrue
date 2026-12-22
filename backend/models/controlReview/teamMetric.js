@@ -51,6 +51,8 @@ const teamMetricSchema = new mongoose.Schema(
     },
 
     sources: [{ type: String }],
+    // Internal comparison key. Never project it into customer output.
+    analysisBasis: { type: String, select: false },
     algorithmVersion: { type: String, default: ALGORITHM_VERSION },
   },
   { timestamps: true }
