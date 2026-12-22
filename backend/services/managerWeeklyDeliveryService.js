@@ -200,11 +200,11 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   const [recipient,currentTeams,activeOrg] = await Promise.all([
     User.findOne({_id:managerUserId,orgId,accountStatus:'active'}).select('_id orgId email accountStatus').lean(),
     Team.find({orgId,_id:{$in:scopes.map(s=>s.teamId)}}).select('_id orgId isActive analyticsEnabled structure').lean(),
-    Organization.exists({_id:orgId,...ACTIVE_ORG_FILTER}),
+    Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select(accessFields).lean(),
   ]);
   const byTeam = new Map(currentTeams.map(t=>[id(t),t]));
   const validIds = new Set(still.filter(s=>validateTeamPermission({user:recipient,assignment:s,team:byTeam.get(id(s.teamId)),orgId,teamId:s.teamId,now:new Date()})).map(s=>id(s)));
-  if(!activeOrg || !recipient?.email || recipient.email!==user.email || [...acceptedIds,...missingIds].some(a=>!validIds.has(a))){
+  if(!accountAccess(activeOrg).canAccessFeatures || !recipient?.email || recipient.email!==user.email || [...acceptedIds,...missingIds].some(a=>!validIds.has(a))){
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
   }
@@ -217,7 +217,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
     ...(packet?{attachments:packet.attachments}:{}),
     subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'},{name:'org_id',value:String(orgId)}]});
-   if(result.error)throw new Error('provider_rejected');
+   if(result.error||!result.data?.id)throw new Error('provider_unconfirmed');
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'sent',providerMessageId:result.data?.id,sentAt:new Date()}});
    results.push({managerUserId,status:'sent'});
   }catch(e){

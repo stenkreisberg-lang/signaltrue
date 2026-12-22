@@ -937,7 +937,7 @@ export async function sendMonthlyReportEmail(orgId, report, { previewOnly = fals
   const html = await supplement(generateMonthlyEmailHTML({ org, report }),orgId,'leadership',org.settings?.reportLanguage,org.settings?.timezone||'UTC');
 
   // Match the HR-approved organisation-wide weekly report recipient policy.
-  const recipients = previewOnly ? [] : await currentReportRecipients(orgId);
+  const recipients = previewOnly ? [] : await currentReportRecipients(orgId, {forDelivery:true});
 
   // ── Data quality gate: never send unmeasured report to clients ──────────────
   const hasData = reportHasRealData(report);

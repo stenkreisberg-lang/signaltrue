@@ -324,12 +324,17 @@ export function generateITAdminUrgentReminderEmail(itAdminName, hrAdminName, set
 /**
  * Send reminder email
  */
+export function reminderReceipt(result) {
+  const emailId=result?.data?.id || result?.id;
+  if (result?.error || !emailId) return {success:false,reason:'provider_unconfirmed'};
+  return {success:true,emailId};
+}
+
 export async function sendReminderEmail({ to, subject, html, tags = [] }) {
   const resend = getResendClient();
 
   if (!resend) {
-    console.log(`[Reminder Email] Resend not configured. Would send to: ${to}`);
-    console.log(`[Reminder Email] Subject: ${subject}`);
+    console.warn('[Reminder Email] Resend not configured');
     return { success: false, reason: 'Resend not configured' };
   }
 
@@ -342,8 +347,7 @@ export async function sendReminderEmail({ to, subject, html, tags = [] }) {
       tags: [{ name: 'category', value: 'reminder' }, ...tags],
     });
 
-    console.log(`[Reminder Email] Sent to ${to}: ${subject}`);
-    return { success: true, emailId: result.id };
+    return reminderReceipt(result);
   } catch (error) {
     console.error(`[Reminder Email] Failed to send to ${to}:`, error.message);
     return { success: false, error: error.message };
@@ -371,7 +375,7 @@ function getFirstName(user) {
  */
 export async function sendNewUserReminder(user) {
   const firstName = getFirstName(user);
-  const connectUrl = `https://www.signaltrue.ai/integrations?token=${user._id}`;
+  const connectUrl = `https://www.signaltrue.ai/integrations`;
 
   const html = generateNewUserReminderEmail(firstName, connectUrl);
 
@@ -410,7 +414,7 @@ export async function sendITAdminReminder(itAdminEmail, itAdminName, hrAdminName
  */
 export async function sendUserFollowUpReminder(user, hoursElapsed = 24) {
   const firstName = getFirstName(user);
-  const connectUrl = `https://www.signaltrue.ai/integrations?token=${user._id}`;
+  const connectUrl = `https://www.signaltrue.ai/integrations`;
 
   const html = generateFollowUpReminderEmail(firstName, connectUrl, hoursElapsed);
 
@@ -650,7 +654,7 @@ export function generateITAdminWeek3ReminderEmail(itAdminName, hrAdminName, setu
  */
 export async function sendUserWeek2Reminder(user) {
   const firstName = getFirstName(user);
-  const connectUrl = `https://www.signaltrue.ai/integrations?token=${user._id}`;
+  const connectUrl = `https://www.signaltrue.ai/integrations`;
 
   const html = generateUserWeek2ReminderEmail(firstName, connectUrl);
 
@@ -667,7 +671,7 @@ export async function sendUserWeek2Reminder(user) {
  */
 export async function sendUserWeek3Reminder(user) {
   const firstName = getFirstName(user);
-  const connectUrl = `https://www.signaltrue.ai/integrations?token=${user._id}`;
+  const connectUrl = `https://www.signaltrue.ai/integrations`;
 
   const html = generateUserWeek3ReminderEmail(firstName, connectUrl);
 

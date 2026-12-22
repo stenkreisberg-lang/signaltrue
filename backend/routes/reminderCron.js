@@ -5,6 +5,8 @@
  */
 
 import express from 'express';
+import { eligibleIds } from '../services/organisationAccess.js';
+import IntegrationConnection from '../models/integrationConnection.js';
 import Invite from '../models/invite.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
@@ -29,7 +31,7 @@ function verifyCronSecret(req, res, next) {
     return res.status(503).json({ message: 'Reminder cron is not configured' });
   }
 
-  const secret = req.body.secret || req.query.secret || req.headers['x-cron-secret'];
+  const secret = req.body?.secret || req.query.secret || req.headers['x-cron-secret'];
   if (secret !== cronSecret) {
     return res.status(401).json({ message: 'Invalid cron secret' });
   }
@@ -45,6 +47,13 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
   try {
     const results = {
       usersChecked: 0,
+      invitesChecked: 0,
+      eligibleAccounts: 0,
+      connectedAccounts: 0,
+      alreadySent: 0,
+      eligibleReminders: 0,
+      providerAccepted: 0,
+      dryRun: req.body?.dryRun === true,
       followupsSent24h: 0,
       followupsSent48h: 0,
       userWeek2Sent: 0,
@@ -58,12 +67,19 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
     // Time thresholds
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+    const eligible = await eligibleIds();
+    results.eligibleAccounts = eligible.length;
+    const connected = await IntegrationConnection.find({
+      orgId: { $in: eligible },
+      status: 'connected',
+    }).distinct('orgId');
 
     // Get all orgs to check integration status
     const orgsWithIntegrations = await Organization.find({
+      _id: { $in: eligible },
       $or: [
+        { _id: { $in: connected } },
+        { 'integrations.microsoft.applicationConsentStatus': 'connected' },
         { 'integrations.slack.installed': true },
         { 'integrations.google.refreshToken': { $exists: true, $ne: null } },
         { 'integrations.googleChat.refreshToken': { $exists: true, $ne: null } },
@@ -71,13 +87,18 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
       ],
     }).select('_id');
 
-    const connectedOrgIds = orgsWithIntegrations.map((o) => o._id);
+    const connectedOrgIds = new Set(orgsWithIntegrations.map((o) => String(o._id)));
+    results.connectedAccounts = connectedOrgIds.size;
+    const pending = eligible.filter((id) => !connectedOrgIds.has(String(id)));
 
     // Find users in orgs WITHOUT integrations who registered 24+ hours ago
     const usersNeedingReminder = await User.find({
       createdAt: { $lt: twentyFourHoursAgo },
-      orgId: { $nin: connectedOrgIds },
-    }).populate('orgId');
+      orgId: { $in: pending },
+      accountStatus: 'active',
+      role: { $in: ['master_admin', 'admin', 'hr_admin', 'org_admin'] },
+      email: { $exists: true, $ne: null },
+    });
 
     results.usersChecked = usersNeedingReminder.length;
 
@@ -122,29 +143,37 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
 
         // Check if already sent
         const alreadySent = await ReminderEmail.wasAlreadySent(user.email, reminderType);
-        if (alreadySent) continue;
+        if (alreadySent) {
+          results.alreadySent++;
+          continue;
+        }
+        results.eligibleReminders++;
+        if (results.dryRun) continue;
 
         // Send the appropriate reminder
         const result = await sendFunction(user);
 
-        if (result.success) {
-          await ReminderEmail.recordSent({
-            recipientEmail: user.email,
-            userId: user._id,
-            orgId: user.orgId,
-            reminderType,
-            subject,
-            emailId: result.emailId,
-          });
-
-          // Track which type was sent
-          if (reminderType === 'new-user-followup-24h') results.followupsSent24h++;
-          else if (reminderType === 'new-user-followup-48h') results.followupsSent48h++;
-          else if (reminderType === 'user-week2') results.userWeek2Sent++;
-          else if (reminderType === 'user-week3') results.userWeek3Sent++;
+        if (!result.success) {
+          results.errors.push({ reminderType, error: 'provider_unconfirmed' });
+          continue;
         }
+        results.providerAccepted++;
+        await ReminderEmail.recordSent({
+          recipientEmail: user.email,
+          userId: user._id,
+          orgId: user.orgId,
+          reminderType,
+          subject,
+          emailId: result.emailId,
+        });
+
+        // Track which type was sent
+        if (reminderType === 'new-user-followup-24h') results.followupsSent24h++;
+        else if (reminderType === 'new-user-followup-48h') results.followupsSent48h++;
+        else if (reminderType === 'user-week2') results.userWeek2Sent++;
+        else if (reminderType === 'user-week3') results.userWeek3Sent++;
       } catch (err) {
-        results.errors.push({ user: user.email, error: err.message });
+        results.errors.push({ scope: 'user', error: err.name });
       }
     }
 
@@ -153,10 +182,13 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
     // ========================================
     const pendingITInvites = await Invite.find({
       role: 'it_admin',
+      orgId: { $in: pending },
+      expiry: { $gt: new Date() },
       status: 'pending',
       createdAt: { $lt: fortyEightHoursAgo },
     });
 
+    results.invitesChecked = pendingITInvites.length;
     for (const invite of pendingITInvites) {
       try {
         const daysSinceInvite = Math.floor(
@@ -193,31 +225,40 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
 
         // Check if already sent
         const alreadySent = await ReminderEmail.wasAlreadySent(invite.email, reminderType);
-        if (alreadySent) continue;
+        if (alreadySent) {
+          results.alreadySent++;
+          continue;
+        }
+        results.eligibleReminders++;
+        if (results.dryRun) continue;
 
         const result = await sendFunction();
 
-        if (result.success) {
-          await ReminderEmail.recordSent({
-            recipientEmail: invite.email,
-            reminderType,
-            subject,
-            emailId: result.emailId,
-            invitedBy: { name: invite.inviterName },
-          });
-
-          if (reminderType === 'it-admin-followup-48h') results.itAdminFollowups++;
-          else if (reminderType === 'it-admin-week2') results.itAdminWeek2Sent++;
-          else if (reminderType === 'it-admin-week3') results.itAdminWeek3Sent++;
+        if (!result.success) {
+          results.errors.push({ reminderType, error: 'provider_unconfirmed' });
+          continue;
         }
+        results.providerAccepted++;
+        await ReminderEmail.recordSent({
+          orgId: invite.orgId,
+          recipientEmail: invite.email,
+          reminderType,
+          subject,
+          emailId: result.emailId,
+          invitedBy: { name: invite.inviterName },
+        });
+
+        if (reminderType === 'it-admin-followup-48h') results.itAdminFollowups++;
+        else if (reminderType === 'it-admin-week2') results.itAdminWeek2Sent++;
+        else if (reminderType === 'it-admin-week3') results.itAdminWeek3Sent++;
       } catch (err) {
-        results.errors.push({ invite: invite.email, error: err.message });
+        results.errors.push({ scope: 'invite', error: err.name });
       }
     }
 
     console.log('[Reminder Cron] Results:', results);
-    res.json({
-      success: true,
+    res.status(results.errors.length ? 502 : 200).json({
+      success: !results.errors.length,
       message: 'Follow-up check complete',
       results,
     });
@@ -326,8 +367,7 @@ router.post('/send-test', verifyCronSecret, async (req, res) => {
         break;
       default:
         return res.status(400).json({
-          message:
-            'Invalid type. Use: it-admin, it-admin-urgent, it-admin-week2, it-admin-week3',
+          message: 'Invalid type. Use: it-admin, it-admin-urgent, it-admin-week2, it-admin-week3',
         });
     }
 

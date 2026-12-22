@@ -3691,7 +3691,7 @@ export async function sendWeeklyBrief(orgId) {
 
   // HR may explicitly approve active administrators and executives.
   // Default to HR only. An approved empty list pauses delivery.
-  const recipients = await currentReportRecipients(orgId);
+  const recipients = await currentReportRecipients(orgId, {forDelivery:true});
 
   if (!recipients.length) {
     return {skipped:true, reason:'no_authorised_recipient'};

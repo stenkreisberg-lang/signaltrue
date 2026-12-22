@@ -1,3 +1,4 @@
+import { reminderReceipt } from '../services/reminderEmailService.js';
 import { weeklySummary } from '../services/weeklyActionOutcomes.js';
 import { followUp } from '../services/weeklyComparison.js';
 import { test, expect, jest, afterEach } from '@jest/globals';
@@ -282,4 +283,13 @@ test('manager responses require comparable observations to count as results', ()
     skipped: 1,
     unconfirmed: 1,
   });
+});
+
+test('onboarding counts only provider acknowledgements', () => {
+  expect(reminderReceipt({ data: { id: 'receipt' } })).toEqual({
+    success: true,
+    emailId: 'receipt',
+  });
+  expect(reminderReceipt({ data: null, error: { message: 'unavailable' } }).success).toBe(false);
+  expect(reminderReceipt({}).success).toBe(false);
 });
