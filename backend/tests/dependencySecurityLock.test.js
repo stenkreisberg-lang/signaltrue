@@ -22,13 +22,31 @@ describe('dependency security lockfile regression', () => {
   test.each([
     ['body-parser', '2.4.0'],
     ['multer', '2.5.0'],
-    ['undici', '7.30.1'],
+    ['parse5', '8.1.1'],
     ['ip-address', '10.7.4'],
     ['nodemailer', '10.1.4'],
   ])('backend locks a patched %s', (name, minimum) => {
     const version = backend.packages?.[`node_modules/${name}`]?.version;
     expect(semver.valid(version)).not.toBeNull();
     expect(semver.gte(version, minimum)).toBe(true);
+  });
+
+  test('the HTML importer no longer pulls in the retired parser and HTTP stack', () => {
+    const retired = Object.keys(backend.packages).filter((path) =>
+      /(?:^|\/)node_modules\/(?:cheerio|domutils|undici)$/.test(path)
+    );
+    expect(retired).toEqual([]);
+  });
+
+  test.each([
+    ['frontend', frontend],
+    ['backend', backend],
+  ])('%s uses patched Axios throughout the tree', (_name, lock) => {
+    const versions = Object.entries(lock.packages)
+      .filter(([path]) => path.endsWith('node_modules/axios'))
+      .map(([, pkg]) => pkg.version);
+    expect(versions.length).toBeGreaterThan(0);
+    for (const version of versions) expect(semver.gte(version, '1.23.0')).toBe(true);
   });
 
   test('frontend locks patched Zod', () => {
