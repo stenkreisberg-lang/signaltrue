@@ -10,6 +10,7 @@ import ManagerReportDelivery from '../models/managerReportDelivery.js';
 import Organization,{ACTIVE_ORG_FILTER} from '../models/organizationModel.js';
 import { getScopedTeamMeasurements, validateTeamPermission,resolveOrgMinimum } from './managerIntelligenceService.js';
 
+import {accountAccess,accessFields} from './organisationAccess.js';
 const TEMPLATE='manager-intelligence-v1';
 const id=x=>String(x?._id||x||'');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -112,7 +113,9 @@ export function projectCurrentManagerDigest({record,user,assignments,teams,now=n
      validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
        orgId:user.orgId,teamId:scope.teamId,now}));
  };
- const teamReports=snapshot.teams.filter(valid).map(({teamName,findings,figures,weekly})=>({
+ const teamReports=snapshot.teams.map((scope,index)=>({...scope,index})).filter(valid).map(({teamName,findings,figures,weekly,index})=>({
+   ...(isAssignedReport(weekly) && weekly.groups[0].plan && managerReportWeek(now,weekly.timezone)===record.weekKey ?
+     {decisionIndex:index,decisionStatus:record.decisions?.[String(index)]?.status||'unconfirmed'}:{}),
    ...(isAssignedReport(weekly)?{weeklyHtml:renderWorkPatternBrief28Email(weekly,{teamName,embedded:false,hideLink:true}).html}:{}),
    teamName,findings:findings.map(({label,unit,baseline,current,question})=>({label,unit,baseline,current,question})),
    figures:figures.map(({label,unit,value})=>({label,unit,value})),
@@ -126,7 +129,7 @@ export async function readManagerDigest({user,weekKey}){
  const [record,org]=await Promise.all([
    ManagerReportDelivery.findOne({orgId:user.orgId,managerUserId:user._id,weekKey,
      status:{$in:['sent','delivered']},digestSnapshot:{$exists:true}})
-     .select('orgId managerUserId weekKey status sentAt digestSnapshot').sort({sentAt:-1}).lean(),
+     .select('orgId managerUserId weekKey status sentAt digestSnapshot decisions').sort({sentAt:-1}).lean(),
    Organization.findOne({_id:user.orgId,...ACTIVE_ORG_FILTER}).select('settings.minTeamSize').lean(),
  ]);
  if(!record?.digestSnapshot||!org||!(record.digestSnapshot.protectedMinimum>=reportingMinimum(org.settings?.minTeamSize)))return null;
@@ -142,8 +145,8 @@ export async function readManagerDigest({user,weekKey}){
 export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options={}) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true'&&!options.forceDryRun)
    return {enabled:false,reason:'Waiting for customer HR sign-off and email QA'};
- const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean(),resolveOrgMinimum(orgId)]);
- if(!org)return {enabled:false,reason:'No tenant'};
+ const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select(accessFields+' settings.timezone settings.rollingWorkPatternBriefEnabled').lean(),resolveOrgMinimum(orgId)]);
+ if(!accountAccess(org,now).canAccessFeatures)return {enabled:false,reason:'No current subscription, pilot or trial'};
  const rolling=org.settings?.rollingWorkPatternBriefEnabled===true;
  if(!options.forceDryRun&&!isManagerDeliveryWindow(now,config.timezone,rolling))return {skipped:'outside tenant-local Monday '+(rolling?'09:00':'08:30')};
  const assignments=await ManagerAssignment.find({orgId,status:'active',weeklyEmailEnabled:true,acceptedAt:{$ne:null},
@@ -157,16 +160,18 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   const previous=rolling ? await ManagerReportDelivery.findOne({
    orgId,managerUserId,weekKey:managerReportWeek(new Date(+now-7*86400000),config.timezone),
    status:{$in:['sent','delivered']},
-  }).select('digestSnapshot sentAt').lean() : null;
+  }).select('digestSnapshot sentAt decisions').lean() : null;
   const eligible=[],acceptedIds=[],missingIds=[],missingScopes=[];
   for(const scope of scopes){
    const team=await Team.findOne({_id:scope.teamId,orgId,isActive:{$ne:false}}).select('_id orgId name isActive metadata analyticsEnabled structure').lean();
    if(!validateTeamPermission({user,assignment:scope,team,orgId,teamId:scope.teamId,now}))continue;
    let prepared;
    if(rolling){
-    const prior=previous?.digestSnapshot?.teams.find(t=>id(t.assignmentId)===id(scope._id) &&
-      id(t.teamId)===id(team._id) && +previous.sentAt>=+scope.acceptedAt)?.weekly;
-    const weekly=await buildAssignedWeeklyReport({orgId,teamId:team._id,managerUserId,now,locale:config.locale,prior});
+    const index=previous?.digestSnapshot?.teams.findIndex(t=>id(t.assignmentId)===id(scope._id) &&
+      id(t.teamId)===id(team._id) && +previous.sentAt>=+scope.acceptedAt);
+    const prior=index>=0 ? previous.digestSnapshot.teams[index].weekly : null;
+    const priorStatus=index>=0 ? previous.decisions?.[String(index)]?.status : null;
+    const weekly=await buildAssignedWeeklyReport({orgId,teamId:team._id,managerUserId,now,locale:config.locale,prior,priorStatus});
     if(weekly)prepared={assignmentId:scope._id,teamId:team._id,teamName:team.name,findings:[],figures:[],weekly};
    }else{
    const data=await getScopedTeamMeasurements({orgId,team,minimum:config.minimum,locale:config.locale,now});
@@ -180,6 +185,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   }
   if(!acceptedIds.length&&!missingIds.length)continue;
   if(options.forceDryRun){results.push({managerUserId,eligible:eligible.length,suppressed:missingIds.length,status:'dry_run'});continue}
+  if(!eligible.length){results.push({managerUserId,status:'no_current_measurements'});continue}
   if(!process.env.RESEND_API_KEY){results.push({managerUserId,status:'transport_not_configured'});continue}
   const snapshot={protectedMinimum:config.minimum,locale:config.locale,teams:eligible,missingScopes};
   let claim;
@@ -194,11 +200,11 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   const [recipient,currentTeams,activeOrg] = await Promise.all([
     User.findOne({_id:managerUserId,orgId,accountStatus:'active'}).select('_id orgId email accountStatus').lean(),
     Team.find({orgId,_id:{$in:scopes.map(s=>s.teamId)}}).select('_id orgId isActive analyticsEnabled structure').lean(),
-    Organization.exists({_id:orgId,...ACTIVE_ORG_FILTER}),
+    Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select(accessFields).lean(),
   ]);
   const byTeam = new Map(currentTeams.map(t=>[id(t),t]));
   const validIds = new Set(still.filter(s=>validateTeamPermission({user:recipient,assignment:s,team:byTeam.get(id(s.teamId)),orgId,teamId:s.teamId,now:new Date()})).map(s=>id(s)));
-  if(!activeOrg || !recipient?.email || recipient.email!==user.email || [...acceptedIds,...missingIds].some(a=>!validIds.has(a))){
+  if(!accountAccess(activeOrg).canAccessFeatures || !recipient?.email || recipient.email!==user.email || [...acceptedIds,...missingIds].some(a=>!validIds.has(a))){
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
   }
@@ -210,8 +216,8 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
     ...(packet?{attachments:packet.attachments}:{}),
-    subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'}]});
-   if(result.error)throw new Error('provider_rejected');
+    subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'},{name:'org_id',value:String(orgId)}]});
+   if(result.error||!result.data?.id)throw new Error('provider_unconfirmed');
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'sent',providerMessageId:result.data?.id,sentAt:new Date()}});
    results.push({managerUserId,status:'sent'});
   }catch(e){
@@ -231,7 +237,7 @@ export function couldBeManagerDeliveryWindow(now=new Date()) {
 export async function runScheduledManagerDigests(now=new Date()) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true')return {enabled:false};
  if(!couldBeManagerDeliveryWindow(now)&&!couldBeManagerDeliveryWindow(new Date(+now-1800000)))return {results:[]};
- const orgs=await Organization.find(ACTIVE_ORG_FILTER).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean();
+ const orgs=await Organization.find(ACTIVE_ORG_FILTER).select(accessFields+' settings.timezone settings.rollingWorkPatternBriefEnabled').lean();
  const results=[];
  for(const org of orgs){
   if(isManagerDeliveryWindow(now,org.settings?.timezone||'UTC',org.settings?.rollingWorkPatternBriefEnabled))

@@ -51,6 +51,7 @@ const monthlyReportSchema = new mongoose.Schema(
       minimumTeamSize: { type: Number, default: MIN_CONTRIBUTORS },
     },
     actionOutcomes: {
+      weekly: mongoose.Schema.Types.Mixed,
       managerReviewed: Number, managerImproved: Number, managerInsufficient: Number,
       measured: { type: Number, default: 0 },
       improved: { type: Number, default: 0 },

@@ -1,4 +1,5 @@
 import { completedReportingWeek } from '../utils/reportingPeriods.js';
+import {accountAccess,accessFields} from './organisationAccess.js';
 import RetentionPolicy from '../models/retentionPolicy.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
@@ -206,6 +207,7 @@ export async function syncMailOrg(
   return { status: failed ? 'partial' : 'ok', eligible: candidates.length, success, failed };
 }
 let running = false;
+const lastClose=new Map();
 export async function syncApprovedMail() {
   const ids = String(process.env.OUTLOOK_MAIL_METADATA_ORG_IDS || '')
     .split(',')
@@ -216,9 +218,16 @@ export async function syncApprovedMail() {
   try {
     for (const id of new Set(ids)) {
       try {
-        const org = await Organization.findById(id).select(mailOrgFields).lean();
+        const org = await Organization.findById(id).select(mailOrgFields+' '+accessFields).lean();
+        if(!accountAccess(org).canAccessFeatures)continue;
         const result = await syncMailOrg(org);
         console.info('[OutlookMail]', id, result);
+        if(result.status==='ok' && approvedMailScope(org)===28 && Date.now()-(lastClose.get(id)||0)>6*3600000){
+          const {closeMailWeeks}=await import('./outlookMailEvidence.js');
+          const saved=await closeMailWeeks(org);
+          if(saved>0)lastClose.set(id,Date.now());
+          console.info('[OutlookMail] Closed aggregate weeks',saved);
+        }
       } catch {
         console.warn('[OutlookMail] Metadata sync deferred', id);
       }

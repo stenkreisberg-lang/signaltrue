@@ -1,15 +1,24 @@
+import { accountAccess, accessFields } from './organisationAccess.js';
 import Organization from '../models/organizationModel.js';
 import User from '../models/user.js';
 import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
 
-export async function currentReportRecipients(orgId) {
+export async function currentReportRecipients(orgId, { forDelivery = false } = {}) {
   const org = await Organization.findById(orgId)
     .select(
-      'lifecycleStatus settings.weeklyBriefRecipientsApprovedAt settings.weeklyBriefRecipients'
+      accessFields +
+        ' settings.rollingWorkPatternBriefEnabled settings.weeklyBriefRecipientsApprovedAt settings.weeklyBriefRecipients'
     )
     .lean();
   if (!org || org.lifecycleStatus === 'retired') return [];
   const configured = Boolean(org.settings?.weeklyBriefRecipientsApprovedAt);
+  if (forDelivery) {
+    const access = accountAccess(org);
+    if (!access.canAccessFeatures) return [];
+    // Preserve HR-only delivery for existing rolling pilots. All other
+    // accounts need an explicitly approved recipient list before sending.
+    if (!configured && !(access.isPilot && org.settings?.rollingWorkPatternBriefEnabled)) return [];
+  }
   const approved = new Set(
     (org.settings?.weeklyBriefRecipients || []).map((email) => String(email).trim().toLowerCase())
   );
@@ -40,7 +49,7 @@ export async function currentReportRecipients(orgId) {
 
 export async function verifyClaimRecipients(orgId, dispatchId, recipients) {
   try {
-    const authorized = new Set(await currentReportRecipients(orgId));
+    const authorized = new Set(await currentReportRecipients(orgId, { forDelivery: true }));
     if (authorized.size !== recipients.length || recipients.some((email) => !authorized.has(email)))
       throw new Error('Report recipients changed during preparation');
   } catch (error) {

@@ -90,9 +90,11 @@ function mapConfidence(score) {
 export async function bridgeSignalsForOrg(orgId) {
   const ckSignals = await CategoryKingSignal.find({
     orgId,
-    status: 'active',
+    status: 'active',evidenceVersion:2,confidence:{$gte:40},'dateRange.end':{$gte:new Date(Date.now()-2*86400000)},
   }).lean();
 
+  await Signal.updateMany({orgId,evidenceVersion:2,status:'Open',sourceSignalId:{$exists:true,$nin:ckSignals.map(s=>s._id)}},
+    {$set:{status:'Resolved'}});
   let created = 0;
   let updated = 0;
   let skipped = 0;
@@ -108,7 +110,7 @@ export async function bridgeSignalsForOrg(orgId) {
     const filter = {
       orgId: ck.orgId,
       teamId: ck.teamId,
-      signalType,
+      signalType,sourceSignalId:ck._id,
       status: { $in: ['Open', 'Acknowledged'] },
     };
 
@@ -141,14 +143,15 @@ export async function bridgeSignalsForOrg(orgId) {
           effort: a.effort ? a.effort.charAt(0).toUpperCase() + a.effort.slice(1) : 'Medium',
           timeframe: a.timeframe,
         })),
-        lastUpdated: new Date(),
+        evidenceVersion:2,
+        lastUpdated: ck.dateRange.end,
       },
       $setOnInsert: {
         orgId: ck.orgId,
         teamId: ck.teamId,
         signalType,
         status: 'Open',
-        firstDetected: ck.firstDetectedAt || ck.createdAt || new Date(),
+        firstDetected: ck.dateRange.end,
       },
     };
 

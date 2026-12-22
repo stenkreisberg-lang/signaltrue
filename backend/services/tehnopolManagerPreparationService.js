@@ -19,7 +19,7 @@ export async function prepareTehnopolManagerScopes() {
     return { status: 'not_applicable', prepared: 0 };
   }
   const teams = await Team.find({
-    orgId: org._id, isActive: { $ne: false },
+    orgId: org._id, isActive: { $ne: false }, analyticsEnabled: {$ne:false},
     'structure.source': 'hr', 'structure.verifiedAt': { $ne: null },
     'structure.managerUserId': { $ne: null },
     'structure.verifiedBy': { $ne: null },

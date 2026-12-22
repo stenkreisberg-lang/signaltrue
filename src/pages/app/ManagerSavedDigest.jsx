@@ -6,6 +6,28 @@ import api from '../../utils/api';
 export default function ManagerSavedDigest({ week }) {
   const [report, setReport] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [decisionError, setDecisionError] = useState(false);
+  async function recordDecision(index, status) {
+    setSaving(true);
+    setDecisionError(false);
+    try {
+      await api.post('/manager-intelligence/me/digests/' + encodeURIComponent(week) + '/decision', {
+        index,
+        status,
+      });
+      setReport((prev) => ({
+        ...prev,
+        teams: prev.teams.map((row) =>
+          row.decisionIndex === index ? { ...row, decisionStatus: status } : row
+        ),
+      }));
+    } catch {
+      setDecisionError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
   const validWeek = /^\d{4}-\d{2}-\d{2}$/.test(week);
   const [attempt, setAttempt] = useState(0);
 
@@ -52,14 +74,53 @@ export default function ManagerSavedDigest({ week }) {
             </p>
             {report.teams.map((team, index) =>
               team.weeklyHtml ? (
-                <iframe
-                  key={index}
-                  srcDoc={team.weeklyHtml}
-                  title={team.teamName}
-                  sandbox=""
-                  className="w-full border-0"
-                  style={{ height: '82vh' }}
-                />
+                <section key={index} className="space-y-3">
+                  <iframe
+                    srcDoc={team.weeklyHtml}
+                    title={team.teamName}
+                    sandbox=""
+                    className="w-full border-0"
+                    style={{ height: '82vh' }}
+                  />
+                  {Number.isInteger(team.decisionIndex) && (
+                    <div className="app-panel space-y-3">
+                      <h3 className="font-semibold">
+                        {t(
+                          'Did you start this week’s recommendation?',
+                          'Kas alustasid selle nädala soovituse rakendamist?'
+                        )}
+                      </h3>
+                      <div className="flex flex-wrap gap-3">
+                        {['started', 'skipped'].map((status) => (
+                          <button
+                            type="button"
+                            className="rounded-lg border px-4 py-2 aria-pressed:bg-teal-800 aria-pressed:text-white"
+                            key={status}
+                            disabled={saving}
+                            aria-pressed={team.decisionStatus === status}
+                            onClick={() => recordDecision(team.decisionIndex, status)}
+                          >
+                            {status === 'started'
+                              ? t('Started', 'Alustasin')
+                              : t('Skipped', 'Jätsin vahele')}
+                          </button>
+                        ))}
+                      </div>
+                      <p role="status">
+                        {decisionError
+                          ? t('Could not save your decision.', 'Otsuse salvestamine ebaõnnestus.')
+                          : team.decisionStatus === 'started'
+                            ? t(
+                                'Saved. We’ll compare the next measured week.',
+                                'Salvestatud. Võrdleme järgmise nädala näitajaid.'
+                              )
+                            : team.decisionStatus === 'skipped'
+                              ? t('Saved as skipped.', 'Salvestatud vahelejäetuna.')
+                              : null}
+                      </p>
+                    </div>
+                  )}
+                </section>
               ) : (
                 <section key={index} className="app-panel space-y-3">
                   <h2 className="text-xl font-bold">{team.teamName}</h2>

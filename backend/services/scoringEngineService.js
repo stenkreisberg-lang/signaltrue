@@ -22,8 +22,7 @@
 import BehavioralDriftIndex from '../models/behavioralDriftIndex.js';
 import RiskWeekly from '../models/riskWeekly.js';
 import RiskDriver from '../models/riskDriver.js';
-import MetricsDaily from '../models/metricsDaily.js';
-import Baseline from '../models/baseline.js';
+import {verifiedScores, fields as METRIC_FIELD_MAP} from './scoreEvidence.js';
 import Team from '../models/team.js';
 import ScoringAuditLog from '../models/scoringAuditLog.js';
 import TeamSizeGate from '../models/teamSizeGate.js';
@@ -37,18 +36,7 @@ export const SCORING_VERSION = '1.0.0';
 // ── Metric field mapping ───────────────────────────────────────────────────────
 // Maps logical metric keys → MetricsDaily field names
 
-const METRIC_FIELD_MAP = {
-  after_hours_activity: 'afterHoursRate',
-  meeting_load: 'meetingLoadIndex',
-  back_to_back_meetings: 'backToBackBlocks',
-  focus_time: 'focusTimeRatio',
-  response_time: 'responseMedianMins',
-  participation_drift: 'uniqueContacts',
-  meeting_fragmentation: 'meetingFragmentScore',
-  weekend_activity: 'weekendActivityRate',
-  cross_team_contacts: 'crossTeamContacts',
-  async_participation: 'asyncParticipationIdx',
-};
+
 
 // Metrics where a higher value is BETTER (loss of focus = more risk)
 const HIGHER_IS_BETTER = new Set([
@@ -173,52 +161,6 @@ async function runPrivacyGate(teamId, orgId) {
 /**
  * Fetch average metric values for a team over the last 7 days.
  */
-async function fetchCurrentMetrics(teamId) {
-  const endDate = new Date();
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 7);
-
-  const rows = await MetricsDaily.find({
-    teamId,
-    date: { $gte: startDate, $lte: endDate },
-  }).lean();
-
-  const metrics = {};
-  for (const [key, field] of Object.entries(METRIC_FIELD_MAP)) {
-    const values = rows.map((r) => r[field]).filter((v) => v != null && !isNaN(v));
-    metrics[key] = values.length > 0 ? values.reduce((s, v) => s + v, 0) / values.length : 0;
-  }
-
-  return metrics;
-}
-
-/**
- * Fetch baseline means for a team.
- */
-async function fetchBaselines(teamId) {
-  const baseline = await Baseline.findOne({ teamId }).lean();
-  const baselines = {};
-  for (const key of Object.keys(METRIC_FIELD_MAP)) {
-    baselines[key] = baseline?.metrics?.[key]?.mean ?? 0;
-  }
-  return baselines;
-}
-
-/**
- * Fetch 21 days of MetricsDaily for retention strain trend.
- */
-async function fetchMetricsHistory(teamId) {
-  const endDate = new Date();
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 21);
-  return MetricsDaily.find({
-    teamId,
-    date: { $gte: startDate, $lte: endDate },
-  })
-    .sort({ date: 1 })
-    .lean();
-}
-
 // ── Core math ──────────────────────────────────────────────────────────────────
 
 /**
@@ -329,6 +271,7 @@ async function computeOverloadRisk(teamId, weekStart, metrics, baselines) {
   await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'overload' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -371,6 +314,7 @@ async function computeExecutionRisk(teamId, weekStart, metrics, baselines) {
   await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'execution' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -413,6 +357,7 @@ async function computeRetentionStrainRisk(teamId, weekStart, history, baselines)
   await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'retention_strain' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -480,10 +425,10 @@ async function computeBDI(teamId, orgId, weekStart, metrics, baselines) {
   // Resolve baseline from BDI-specific fields (mapped from MetricsDaily)
   const bdiBaseline = {
     meetingLoad: baselines['meeting_load'] ?? team.calendarSignals?.meetingHoursWeek ?? 0,
-    afterHoursActivity: baselines['after_hours_activity'] ?? 0,
+    afterHoursActivity: baselines['after_hours_activity'] * 100,
     responseTime: baselines['response_time'] ?? 0,
     asyncParticipation: baselines['async_participation'] ?? metrics['async_participation'] ?? 0,
-    focusTime: baselines['focus_time'] ?? 0,
+    focusTime: baselines['focus_time'] * 40,
     collaborationBreadth: baselines['participation_drift'] ?? 0,
     establishedDate: new Date(),
     sampleSize: 30,
@@ -566,6 +511,7 @@ async function computeBDI(teamId, orgId, weekStart, metrics, baselines) {
     {
       orgId,
       periodEnd,
+      evidenceVersion: 2,
       signals: processedSignals,
       state,
       driftScore,
@@ -618,7 +564,8 @@ async function determineTeamState(
   const recentHigh = await RiskWeekly.find({
     teamId,
     riskType: 'execution',
-    weekStart: { $lte: weekStart },
+    weekStart: { $in:[weekStart, new Date(+weekStart-604800000)] },
+    evidenceVersion:2,
     score: { $gte: 65 },
   })
     .sort({ weekStart: -1 })
@@ -753,11 +700,9 @@ export async function runFullScoring(teamId, weekStart, trigger = 'cron') {
 
   try {
     // 2. Fetch inputs
-    const [metrics, baselines, history] = await Promise.all([
-      fetchCurrentMetrics(teamId),
-      fetchBaselines(teamId),
-      fetchMetricsHistory(teamId),
-    ]);
+    const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed)return evidence;
+  const {metrics,baselines, history}=evidence;
 
     // 3. Run scores
     const [overload, execution, retention, capacity, coordination] = await Promise.all([
@@ -912,10 +857,9 @@ export async function runBDI(teamId, weekStart, trigger = 'cron') {
   const gate = await runPrivacyGate(teamId, team.orgId);
   if (!gate.passed) return { suppressed: true, suppressReason: gate.reason };
 
-  const [metrics, baselines] = await Promise.all([
-    fetchCurrentMetrics(teamId),
-    fetchBaselines(teamId),
-  ]);
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed)return evidence;
+  const {metrics,baselines}=evidence;
 
   return computeBDI(teamId, team.orgId, weekStart, metrics, baselines);
 }
@@ -930,11 +874,9 @@ export async function runRiskScores(teamId, weekStart, trigger = 'cron') {
   const gate = await runPrivacyGate(teamId, team.orgId);
   if (!gate.passed) return { suppressed: true, suppressReason: gate.reason };
 
-  const [metrics, baselines, history] = await Promise.all([
-    fetchCurrentMetrics(teamId),
-    fetchBaselines(teamId),
-    fetchMetricsHistory(teamId),
-  ]);
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed)return evidence;
+  const {metrics,baselines, history}=evidence;
 
   const [overload, execution, retention] = await Promise.all([
     computeOverloadRisk(teamId, weekStart, metrics, baselines),
@@ -955,10 +897,9 @@ export async function runCompositeDrift(teamId, weekStart, trigger = 'cron') {
   const gate = await runPrivacyGate(teamId, team.orgId);
   if (!gate.passed) return { suppressed: true, suppressReason: gate.reason };
 
-  const [metrics, baselines] = await Promise.all([
-    fetchCurrentMetrics(teamId),
-    fetchBaselines(teamId),
-  ]);
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed)return evidence;
+  const {metrics,baselines}=evidence;
 
   const capacity = computeCapacityDrift(metrics, baselines);
   const coordination = computeCoordinationDrag(metrics, baselines);

@@ -12,66 +12,15 @@
 import TeamState from '../models/teamState.js';
 import RiskWeekly from '../models/riskWeekly.js';
 import RiskDriver from '../models/riskDriver.js';
-import MetricsDaily from '../models/metricsDaily.js';
-import Baseline from '../models/baseline.js';
+import {verifiedScores, fields as METRIC_FIELD_MAP} from './scoreEvidence.js';
 
 /**
  * Map metric keys to MetricsDaily fields
  */
-const METRIC_FIELD_MAP = {
-  after_hours_activity: 'afterHoursRate',
-  meeting_load: 'meetingLoadIndex',
-  back_to_back_meetings: 'meetingHoursWeek',
-  focus_time: 'focusTimeRatio',
-  response_time: 'responseMedianMins',
-  participation_drift: 'uniqueContacts',
-  meeting_fragmentation: 'meetingHoursWeek',
-};
+
 
 /**
  * Fetch current metrics for a team (last 7 days average)
- */
-async function getCurrentMetrics(teamId) {
-  const endDate = new Date();
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 7);
-
-  const metrics = {};
-
-  for (const [metricKey, fieldName] of Object.entries(METRIC_FIELD_MAP)) {
-    const dailyMetrics = await MetricsDaily.find({
-      teamId,
-      date: { $gte: startDate, $lte: endDate },
-    })
-      .select(fieldName)
-      .lean();
-
-    const values = dailyMetrics.map((m) => m[fieldName]).filter((v) => v != null);
-    metrics[metricKey] =
-      values.length > 0 ? values.reduce((sum, v) => sum + v, 0) / values.length : 0;
-  }
-
-  return metrics;
-}
-
-/**
- * Fetch baseline means for a team
- */
-async function getBaselines(teamId) {
-  const baseline = await Baseline.findOne({ teamId }).lean();
-  const baselines = {};
-
-  if (baseline && baseline.metrics) {
-    for (const metricKey of Object.keys(METRIC_FIELD_MAP)) {
-      baselines[metricKey] = baseline.metrics[metricKey]?.mean || 0;
-    }
-  }
-
-  return baselines;
-}
-
-/**
- * Normalize and clamp deviation to [-1, +1]
  */
 function calculateDeviation(currentValue, baselineMean, isHigherBetter = false) {
   if (!baselineMean || baselineMean === 0) return 0;
@@ -108,8 +57,9 @@ function getRiskBand(score) {
  */
 export async function calculateOverloadRisk(teamId, weekStart) {
   // Fetch current metrics and baselines
-  const metrics = await getCurrentMetrics(teamId);
-  const baselines = await getBaselines(teamId);
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed) return evidence;
+  const {metrics,baselines}=evidence;
 
   const weights = {
     after_hours_activity: 0.35,
@@ -158,6 +108,7 @@ export async function calculateOverloadRisk(teamId, weekStart) {
   const risk = await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'overload' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -187,8 +138,9 @@ export async function calculateOverloadRisk(teamId, weekStart) {
  */
 export async function calculateExecutionRisk(teamId, weekStart) {
   // Fetch current metrics and baselines
-  const metrics = await getCurrentMetrics(teamId);
-  const baselines = await getBaselines(teamId);
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed) return evidence;
+  const {metrics,baselines}=evidence;
 
   const weights = {
     response_time: 0.3,
@@ -232,6 +184,7 @@ export async function calculateExecutionRisk(teamId, weekStart) {
   const risk = await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'execution' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -258,20 +211,9 @@ export async function calculateExecutionRisk(teamId, weekStart) {
  *   0.30 * slope(response_time)
  */
 export async function calculateRetentionStrainRisk(teamId, weekStart) {
-  // Fetch 3 weeks of metrics history
-  const endDate = new Date();
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 21); // 3 weeks
-
-  const metricsHistory = await MetricsDaily.find({
-    teamId,
-    date: { $gte: startDate, $lte: endDate },
-  })
-    .sort({ date: 1 })
-    .lean();
-
-  const baselines = await getBaselines(teamId);
-
+  const evidence=await verifiedScores(teamId,weekStart);
+  if(evidence.suppressed)return evidence;
+  const {history:metricsHistory,baselines}=evidence;
   const weights = {
     after_hours_activity: 0.4,
     meeting_load: 0.3,
@@ -310,6 +252,7 @@ export async function calculateRetentionStrainRisk(teamId, weekStart) {
   const risk = await RiskWeekly.findOneAndUpdate(
     { teamId, weekStart, riskType: 'retention_strain' },
     {
+      evidenceVersion:2,
       score,
       band,
       confidence,
@@ -365,6 +308,7 @@ function calculateTrendSlope(metricsHistory, metricKey) {
  * - breaking: execution_risk ≥ 65 for 2+ weeks
  */
 export async function determineTeamState(teamId, weekStart, risks, previousStates = []) {
+  if(!['overload','execution','retention_strain'].every(key=>risks.some(r=>r.riskType===key && r.evidenceVersion===2 && Number.isFinite(r.score))))return null;
   const overloadRisk = risks.find((r) => r.riskType === 'overload');
   const executionRisk = risks.find((r) => r.riskType === 'execution');
   const retentionRisk = risks.find((r) => r.riskType === 'retention_strain');
@@ -377,7 +321,8 @@ export async function determineTeamState(teamId, weekStart, risks, previousState
   const recentExecutionRisks = await RiskWeekly.find({
     teamId,
     riskType: 'execution',
-    weekStart: { $lte: weekStart },
+    weekStart: { $in:[weekStart, new Date(+weekStart-604800000)] },
+    evidenceVersion:2,
     score: { $gte: 65 },
   })
     .sort({ weekStart: -1 })
@@ -432,6 +377,7 @@ export async function determineTeamState(teamId, weekStart, risks, previousState
     { teamId, weekStart },
     {
       state,
+      evidenceVersion:2,
       confidence,
       summaryText,
       dominantRisk,

@@ -25,7 +25,7 @@ export async function inspectReportReadiness(orgId, start, end) {
     .lean();
   const result = {
     qaConfigured: copy.enabled && copy.valid && copy.address === 'sten.kreisberg@signaltrue.ai',
-    recipients: (await currentReportRecipients(orgId)).length,
+    recipients: (await currentReportRecipients(orgId, {forDelivery:true})).length,
     previousDelivery: last?.status || 'none',
     previousCopy: last?.qaCopyStatus || 'unknown',
     mailEnabled: Boolean(mailActivation(org)),

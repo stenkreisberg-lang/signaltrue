@@ -1,3 +1,5 @@
+import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
+import ManagerReportDelivery from '../models/managerReportDelivery.js';
 /**
  * Email delivery/engagement webhook (Resend).
  *
@@ -97,23 +99,56 @@ router.post('/resend', async (req, res) => {
 
   try {
     const data = payload.data || {};
-    // Tags carry the context we set at send time.
-    const tags = Array.isArray(data.tags) ? data.tags : [];
-    const tagValue = (name) => tags.find((tag) => tag.name === name)?.value || null;
+    const tags = Array.isArray(data.tags)
+      ? Object.fromEntries(data.tags.map((t) => [t.name, t.value]))
+      : data.tags || {};
+    const providerMessageId = data.email_id || data.id || null;
+    const providerEventId = req.headers['svix-id'];
     const recipient = Array.isArray(data.to) ? data.to[0] : data.to;
-
-    await EmailEvent.create({
-      providerMessageId: data.email_id || data.id || null,
-      emailType: tagValue('email_type'),
-      orgId: tagValue('org_id') || null,
-      recipientHash: hashRecipient(recipient),
-      event,
-      linkUrl: data.click?.link || null,
-      occurredAt: payload.created_at ? new Date(payload.created_at) : new Date(),
-    });
+    const dispatch = providerMessageId
+      ? await WeeklyBriefDispatch.findOne({ providerMessageId }).select('_id orgId').lean()
+      : null;
+    const manager =
+      providerMessageId && !dispatch
+        ? await ManagerReportDelivery.findOne({ providerMessageId }).select('_id orgId').lean()
+        : null;
+    const emailType = dispatch
+      ? String(dispatch._id).startsWith('monthly:')
+        ? 'monthly-report'
+        : 'weekly-brief'
+      : manager
+        ? 'manager-weekly-digest'
+        : tags.email_type || null;
+    const orgId =
+      dispatch?.orgId ||
+      manager?.orgId ||
+      (/^[a-f0-9]{24}$/i.test(tags.org_id) ? tags.org_id : null);
+    await EmailEvent.updateOne(
+      { providerEventId },
+      {
+        $setOnInsert: {
+          providerEventId,
+          providerMessageId,
+          recipientHash: hashRecipient(recipient),
+          event,
+          occurredAt: payload.created_at ? new Date(payload.created_at) : new Date(),
+        },
+        $set: { emailType, orgId },
+      },
+      { upsert: true, runValidators: true }
+    );
+    if (manager && ['delivered', 'bounced'].includes(event)) {
+      await ManagerReportDelivery.updateOne(
+        {
+          _id: manager._id,
+          status: { $in: event === 'delivered' ? ['sent'] : ['sent', 'delivered'] },
+        },
+        { $set: { status: event } }
+      );
+    }
   } catch (error) {
-    console.error('[EmailWebhook] Failed to record event:', error.message);
-    // Acknowledge anyway: a storage failure should not cause endless retries.
+    console.error('[EmailWebhook] Event persistence failed', error.name);
+    return res.status(503).json({ received: false });
   }
 
   res.json({ received: true });

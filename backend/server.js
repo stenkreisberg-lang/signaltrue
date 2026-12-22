@@ -82,6 +82,7 @@ import leaderRoutes from './routes/leaderRoutes.js';
 import outcomesRoutes from './routes/outcomesRoutes.js';
 import resilienceRoutes from './routes/resilienceRoutes.js';
 import integrationsRoutes from './routes/integrations.js';
+import {billingCheck} from './services/stripeBilling.js';
 import billingRoutes from './routes/billing.js';
 import stripeWebhookRoutes from './routes/stripe-webhook.js';
 import emailWebhookRoutes from './routes/emailWebhook.js';
@@ -194,7 +195,7 @@ import { syncCalendlyCommercialBookings } from './services/calendlyCommercialSyn
 import { purgeAllOrgs } from './services/retentionPurgeService.js';
 import { runOrgScoring } from './services/scoringEngineService.js';
 import Team from './models/team.js';
-import Organization, { ACTIVE_ORG_FILTER } from './models/organizationModel.js';
+import Organization from './models/organizationModel.js';
 import { logTehnopolProductionDiagnostic } from './services/tehnopolProductionDiagnostic.js';
 import { prepareTehnopolManagerScopes } from './services/tehnopolManagerPreparationService.js';
 import { repairTehnopolCanonicalOrganization, TEHNOPOL_CANONICAL_ORG_ID } from './services/tehnopolCanonicalRepair.js';
@@ -207,6 +208,7 @@ import { refreshTeamSizes } from './services/employeeSyncService.js';
 import { backfillTehnopolTeamHistory } from './services/tehnopolTeamHistoryBackfill.js';
 import { rebuildSevenDayReportHistory } from './services/historicalMetricRebuildService.js';
 
+import {eligibleIds} from './services/organisationAccess.js';
 const app = express();
 const PORT = process.env.PORT || 8081;
 
@@ -241,78 +243,84 @@ async function main() {
         console.log('Attempting to connect to MongoDB Atlas...');
         await mongoose.connect(process.env.MONGO_URI);
         console.log('✅ MongoDB connected');
-        await repairTehnopolCanonicalOrganization();
-        // Recompute existing team eligibility. Teams of two may have been
-        // marked ineligible by the previous reporting minimum.
-        await refreshTeamSizes(TEHNOPOL_CANONICAL_ORG_ID, MIN_CONTRIBUTORS);
-        // HR-approved manager scopes are prepared as pending only.
-        // No invitations, access grants, exports or customer emails.
-        try {
-          const managerPreparation = await prepareTehnopolManagerScopes();
-          console.log('[TehnopolManagerPreparation]', JSON.stringify(managerPreparation));
-        } catch (error) {
-          // Do not take down customer reporting because invitation preparation failed.
-          // A failed preparation never grants manager access.
-          console.error('[TehnopolManagerPreparation] Failed:', error.message);
-        }
-        await logTehnopolProductionDiagnostic();
-        // The one-time canonical data repair/backfill was completed on 2026-10-06.
-        // On startup, refresh only the saved HR dashboard brief from the canonical data.
-        // Do not re-run a multi-day backfill on every deploy.
-        setTimeout(() => {
-          void generateWeeklyBrief(TEHNOPOL_CANONICAL_ORG_ID)
-            .then(() => logTehnopolProductionDiagnostic())
-            .catch((err) =>
-              console.error('[TehnopolRepair] canonical brief refresh failed:', err?.message || err)
-            );
-        }, 15_000);
-        // Recover the newly granted Teams chat baseline and re-evaluate
-        // local-time measurements exactly once, guarded by an atomic DB lease.
-        // This updates saved metrics/report snapshots only, never sends emails.
-        setTimeout(() => {
-          void runTehnopolMeasurementRecovery()
-            .then(async () => {
-              // Recheck the dated calendar discrepancies identified against stored events.
-              await repairTehnopolNovemberSnapshot();
-              await reconcileTehnopolWeeklyTransitions();
-              await logTehnopolProductionDiagnostic();
-            })
-            .catch(() => {
-              console.error('[TehnopolRecovery] Unexpected recovery or parity job error');
-            });
-        }, 35_000);
-        // Classify currently unmatched Teams senders using Graph directory
-        // metadata, without guessing identities or reading message bodies.
-        // The job is idempotent and never grants access or sends emails.
-        setTimeout(() => {
-          void reconcileTehnopolTeamsSenderIdentities()
-            .then(async (result) => {
-              if (result.matchedInternalEvents > 0) {
-                // Exact provider-verified mappings changed team attribution.
-                // Refresh the seven closed UTC days and saved HR brief.
-                const today = new Date();
-                today.setUTCHours(0, 0, 0, 0);
-                for (let offset = 7; offset >= 1; offset--) {
-                  const day = new Date(today.getTime() - offset * 86400000);
-                  await computeDailyMetrics(TEHNOPOL_CANONICAL_ORG_ID, day);
+        void billingCheck().then(summary=>console.info('[BillingReadiness]',JSON.stringify(summary)))
+          .catch(()=>console.warn('[BillingReadiness] unavailable'));
+        // Historical repairs are explicit operator tasks. A normal release must not
+        // change report history, reopen onboarding or rescan a customer's directory.
+        if(process.env.RUN_APPROVED_HISTORICAL_REPAIR === 'true') {
+          await repairTehnopolCanonicalOrganization();
+          // Recompute existing team eligibility. Teams of two may have been
+          // marked ineligible by the previous reporting minimum.
+          await refreshTeamSizes(TEHNOPOL_CANONICAL_ORG_ID, MIN_CONTRIBUTORS);
+          // HR-approved manager scopes are prepared as pending only.
+          // No invitations, access grants, exports or customer emails.
+          try {
+            const managerPreparation = await prepareTehnopolManagerScopes();
+            console.log('[TehnopolManagerPreparation]', JSON.stringify(managerPreparation));
+          } catch (error) {
+            // Do not take down customer reporting because invitation preparation failed.
+            // A failed preparation never grants manager access.
+            console.error('[TehnopolManagerPreparation] Failed:', error.message);
+          }
+          await logTehnopolProductionDiagnostic();
+          // The one-time canonical data repair/backfill was completed on 2026-10-06.
+          // On startup, refresh only the saved HR dashboard brief from the canonical data.
+          // Do not re-run a multi-day backfill on every deploy.
+          setTimeout(() => {
+            void generateWeeklyBrief(TEHNOPOL_CANONICAL_ORG_ID)
+              .then(() => logTehnopolProductionDiagnostic())
+              .catch((err) =>
+                console.error('[TehnopolRepair] canonical brief refresh failed:', err?.message || err)
+              );
+          }, 15_000);
+          // Recover the newly granted Teams chat baseline and re-evaluate
+          // local-time measurements exactly once, guarded by an atomic DB lease.
+          // This updates saved metrics/report snapshots only, never sends emails.
+          setTimeout(() => {
+            void runTehnopolMeasurementRecovery()
+              .then(async () => {
+                // Recheck the dated calendar discrepancies identified against stored events.
+                await repairTehnopolNovemberSnapshot();
+                await reconcileTehnopolWeeklyTransitions();
+                await logTehnopolProductionDiagnostic();
+              })
+              .catch(() => {
+                console.error('[TehnopolRecovery] Unexpected recovery or parity job error');
+              });
+          }, 35_000);
+          // Classify currently unmatched Teams senders using Graph directory
+          // metadata, without guessing identities or reading message bodies.
+          // The job is idempotent and never grants access or sends emails.
+          setTimeout(() => {
+            void reconcileTehnopolTeamsSenderIdentities()
+              .then(async (result) => {
+                if (result.matchedInternalEvents > 0) {
+                  // Exact provider-verified mappings changed team attribution.
+                  // Refresh the seven closed UTC days and saved HR brief.
+                  const today = new Date();
+                  today.setUTCHours(0, 0, 0, 0);
+                  for (let offset = 7; offset >= 1; offset--) {
+                    const day = new Date(today.getTime() - offset * 86400000);
+                    await computeDailyMetrics(TEHNOPOL_CANONICAL_ORG_ID, day);
+                  }
+                  await generateWeeklyBrief(TEHNOPOL_CANONICAL_ORG_ID);
                 }
-                await generateWeeklyBrief(TEHNOPOL_CANONICAL_ORG_ID);
-              }
-              // Source-backed historical team metrics, never demo values.
-              const history = await backfillTehnopolTeamHistory();
-              console.info('[TehnopolTeamHistoryStatus]', JSON.stringify(history));
-              await logTehnopolProductionDiagnostic();
-            })
-            .catch((err) => console.error(
-              '[TehnopolSenderReconciliation] Unexpected failure:', err.message));
-        }, 240_000);
-        // One-off historical calculation correction after the rolling 7-day fix.
-        // Resumable in MongoDB, does not send emails or expose client measurements.
-        setTimeout(() => {
-          void rebuildSevenDayReportHistory().catch((err) =>
-            console.error('[HistoryRebuild] Unhandled error:', err.message)
-          );
-        }, 150_000);
+                // Source-backed historical team metrics, never demo values.
+                const history = await backfillTehnopolTeamHistory();
+                console.info('[TehnopolTeamHistoryStatus]', JSON.stringify(history));
+                await logTehnopolProductionDiagnostic();
+              })
+              .catch((err) => console.error(
+                '[TehnopolSenderReconciliation] Unexpected failure:', err.message));
+          }, 240_000);
+          // One-off historical calculation correction after the rolling 7-day fix.
+          // Resumable in MongoDB, does not send emails or expose client measurements.
+          setTimeout(() => {
+            void rebuildSevenDayReportHistory().catch((err) =>
+              console.error('[HistoryRebuild] Unhandled error:', err.message)
+            );
+          }, 150_000);
+        }
         mongoose.connection.on('error', (err) => {
           console.error('Mongoose connection error:', err);
         });
@@ -749,7 +757,7 @@ async function main() {
           const { generateMonthlyReportForOrg, sendMonthlyReportEmail } =
             await import('./services/monthlyReportService.js');
           const Organization = (await import('./models/organizationModel.js')).default;
-          const orgs = await Organization.find(ACTIVE_ORG_FILTER);
+          const orgs = await Organization.find({_id:{$in:await eligibleIds()}});
 
           for (const org of orgs) {
             try {
@@ -822,13 +830,13 @@ async function main() {
       cron.schedule('0 2 * * 1', async () => {
         console.log('⏰ Running weekly full scoring for all orgs...');
         try {
-          const orgs = await Organization.find(ACTIVE_ORG_FILTER).select('_id').lean();
+          const orgs = await Organization.find({_id:{$in:await eligibleIds()}}).select('_id').lean();
           const weekStart = (() => {
             const now = new Date();
             const day = now.getUTCDay();
             const diff = day === 0 ? -6 : 1 - day;
             return new Date(
-              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff)
+              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff - 7)
             );
           })();
           for (const org of orgs) {
@@ -851,13 +859,13 @@ async function main() {
         console.log('⏰ Running nightly BDI scoring...');
         try {
           const { runBDI } = await import('./services/scoringEngineService.js');
-          const orgs = await Organization.find(ACTIVE_ORG_FILTER).select('_id').lean();
+          const orgs = await Organization.find({_id:{$in:await eligibleIds()}}).select('_id').lean();
           const weekStart = (() => {
             const now = new Date();
             const day = now.getUTCDay();
             const diff = day === 0 ? -6 : 1 - day;
             return new Date(
-              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff)
+              Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff - 7)
             );
           })();
           for (const org of orgs) {

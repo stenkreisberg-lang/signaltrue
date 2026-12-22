@@ -22,10 +22,27 @@ import crypto from 'node:crypto';
 import { createGoogleWorkspaceAuth } from './googleWorkspaceAdminService.js';
 import { MICROSOFT_TEAMS_APPLICATION_ROLES } from '../config/microsoftPermissions.js';
 
+// Microsoft applies a shared quota to membership and channel requests.
+// Pace pages and retries together. If the requested pause is too long for
+// this poll, defer remaining channel reads and preserve partial coverage.
+export function teamsChannelPacer(clock = Date.now, sleep = ms => new Promise(resolve=>setTimeout(resolve,ms))) {
+  let next = 0, requests = 0, deferred = false;
+  return {
+    defer(){ deferred = true; },
+    async wait() {
+      if (deferred) throw Object.assign(new Error('Microsoft Graph 429'), {status:429});
+      const delay = next - clock();
+      if (delay > 0) await sleep(delay);
+      requests++;
+      if (requests >= 4) next = clock() + 1100;
+    },
+  };
+}
+
 export async function fetchGraphCollection(
   initialUrl,
   accessToken,
-  { maxPages = 100, maxRetries = 2, baseRetryDelayMs = 500, maxRetryDelayMs = 30_000, project } = {}
+  { maxPages = 100, maxRetries = 2, baseRetryDelayMs = 500, maxRetryDelayMs = 30_000, project, pacer } = {}
 ) {
   const items = [];
   let nextUrl = initialUrl;
@@ -34,6 +51,7 @@ export async function fetchGraphCollection(
   while (nextUrl && pages < maxPages) {
     let response;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (pacer) await pacer.wait();
       try {
         response = await fetch(nextUrl, {
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -46,7 +64,11 @@ export async function fetchGraphCollection(
       }
 
       const transient = response.status === 429 || response.status >= 500;
-      if (!transient || attempt === maxRetries) break;
+      if (!transient) break;
+      if (attempt === maxRetries) {
+        if (response.status === 429) pacer?.defer();
+        break;
+      }
       // An absent Retry-After header is null. Number(null) would immediately
       // repeat a throttled request. Respect long server delays by deferring.
       const retryAfter = response.headers?.get?.('retry-after');
@@ -55,7 +77,10 @@ export async function fetchGraphCollection(
         : /^\d+$/.test(retryAfter)
           ? Number(retryAfter) * 1000
           : Date.parse(retryAfter) - Date.now();
-      if (!Number.isFinite(delayMs) || delayMs > maxRetryDelayMs) break;
+      if (!Number.isFinite(delayMs) || delayMs > maxRetryDelayMs) {
+        if (response.status === 429) pacer?.defer();
+        break;
+      }
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     if (!response.ok) {
@@ -1045,6 +1070,9 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       throw new Error('Microsoft directory must be synchronized before Teams collection.');
     }
 
+    const channelOptions = {
+      pacer: teamsChannelPacer(), maxRetries: 3, maxRetryDelayMs: 90_000, baseRetryDelayMs: 2000,
+    };
     const teamById = new Map();
     let membershipReads = 0;
     let membershipAccessDenied = 0;
@@ -1057,7 +1085,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       try {
         const joinedTeams = await fetchGraphCollection(
           `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(microsoftUserId)}/joinedTeams`,
-          appToken
+          appToken, channelOptions
         );
         completedReads.getStore()?.members.push(user._id);
         membershipReads++;
@@ -1085,7 +1113,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
       try {
         const channels = await fetchGraphCollection(
           `https://graph.microsoft.com/v1.0/teams/${encodeURIComponent(team.id)}/allChannels?$select=id,membershipType`,
-          appToken
+          appToken, channelOptions
         );
         channelById = new Map(channels.map((channel) => [channel.id, channel]));
       } catch (error) {
@@ -1097,7 +1125,7 @@ export class MicrosoftAdapter extends OrgIntegrationAdapter {
         const messages = await fetchGraphCollection(
           `https://graph.microsoft.com/v1.0/teams/${encodeURIComponent(team.id)}/channels/getAllMessages?$top=50&$filter=${filter}`,
           appToken,
-          { project: teamsMessageMetadata }
+          { ...channelOptions, project: teamsMessageMetadata }
         );
         successfulTeamReads++;
         for (const message of messages) {

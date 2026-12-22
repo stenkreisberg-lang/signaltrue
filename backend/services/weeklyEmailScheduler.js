@@ -26,7 +26,6 @@ import CronLog from '../models/cronLog.js';
 import { ensureWeeklyCycleComplete } from './weeklySchedulerService.js';
 
 const JOB_NAME = 'weekly-email-brief';
-const REPORT_GEN_JOB = 'weekly-report-generation';
 const SITE_ANALYTICS_JOB = 'weekly-site-analytics-report';
 
 // ═══════════════════════════════════════════════
@@ -55,15 +54,6 @@ export function isMondayOrLater(date = new Date()) {
   return Number(get('hour')) * 60 + Number(get('minute')) >= 9 * 60;
 }
 
-function isSundayNightOrLater() {
-  const now = new Date();
-  const day = now.getUTCDay();
-  const hour = now.getUTCHours();
-  // Sunday after 11 PM UTC, or any day Monday+
-  return (day === 0 && hour >= 23) || day >= 1;
-}
-
-// ═══════════════════════════════════════════════
 // CORE: Send weekly briefs for all orgs
 // ═══════════════════════════════════════════════
 
@@ -138,7 +128,9 @@ async function executeWeeklyEmailsOnce(trigger) {
     try {
       const delivery = await sendWeeklyBrief(org._id);
       if (delivery?.skipped && delivery.reason !== 'already_sent') {
-        throw new Error('Delivery skipped without a confirmed send');
+        results.push({orgName:org.name,orgId:org._id,status:'skipped',error:delivery.reason});
+        console.warn('[WeeklyScheduler] Account skipped:',org._id,delivery.reason);
+        continue;
       }
       results.push({
         orgName: org.name, orgId: org._id, status: 'sent',
@@ -154,7 +146,7 @@ async function executeWeeklyEmailsOnce(trigger) {
     }
   }
   const sentCount = results.filter(result => result.status === 'sent').length;
-  const failedCount = results.length - sentCount;
+  const failedCount = results.filter(r=>r.status==='failed').length;
   const status = failedCount === 0 ? 'success' : sentCount > 0 ? 'partial' : 'failed';
   const adminCopies = summarizeAdminCopyDelivery(results);
 
@@ -178,79 +170,6 @@ async function executeWeeklyEmailsOnce(trigger) {
     console.error('[WeeklyScheduler] Customer send cannot be treated as confirmed admin-copy delivery. Check config and provider receipts; do not resend customer reports.');
   }
   return { skipped: false, weekKey, status, sentCount, failedCount, adminCopies };
-}
-
-// ═══════════════════════════════════════════════
-// CORE: Generate weekly reports (Sunday night)
-// ═══════════════════════════════════════════════
-
-async function executeWeeklyReportGeneration(trigger = 'cron') {
-  const weekKey = getWeekKey();
-
-  const alreadyRan = await CronLog.hasRunForWeek(REPORT_GEN_JOB, weekKey);
-  if (alreadyRan) {
-    console.log(`[WeeklyScheduler] ✅ Report generation already done for ${weekKey} — skipping`);
-    return { skipped: true, weekKey };
-  }
-
-  console.log(
-    `[WeeklyScheduler] 📊 Generating weekly reports for ${weekKey} (trigger: ${trigger})...`
-  );
-  const startTime = Date.now();
-
-  try {
-    const { generateWeeklyReportsForOrg } = await import('../services/weeklyReportService.js');
-    const { default: Organization, ACTIVE_ORG_FILTER } = await import(
-      '../models/organizationModel.js'
-    );
-    const orgs = await Organization.find(ACTIVE_ORG_FILTER);
-
-    const results = [];
-    let sentCount = 0;
-    let failedCount = 0;
-
-    for (const org of orgs) {
-      try {
-        const r = await generateWeeklyReportsForOrg(org._id);
-        results.push({
-          orgName: org.name,
-          orgId: org._id,
-          status: 'sent',
-          recipientCount: r.success + r.noAction,
-        });
-        sentCount++;
-        console.log(`  ✅ ${org.name}: ${r.success} action, ${r.noAction} stable`);
-      } catch (err) {
-        results.push({ orgName: org.name, orgId: org._id, status: 'failed', error: err.message });
-        failedCount++;
-        console.error(`  ❌ ${org.name}: ${err.message}`);
-      }
-    }
-
-    const durationMs = Date.now() - startTime;
-    const status = failedCount === 0 ? 'success' : sentCount > 0 ? 'partial' : 'failed';
-
-    await CronLog.create({
-      jobName: REPORT_GEN_JOB,
-      weekKey,
-      executedAt: new Date(),
-      durationMs,
-      status,
-      results,
-      trigger,
-      totalOrgs: orgs.length,
-      sentCount,
-      failedCount,
-    });
-
-    console.log(
-      `[WeeklyScheduler] ${status === 'success' ? '✅' : '⚠️'} Reports done in ${(durationMs / 1000).toFixed(1)}s`
-    );
-    return { skipped: false, weekKey, status, sentCount, failedCount };
-  } catch (error) {
-    console.error(`[WeeklyScheduler] ❌ Report generation critical failure:`, error.message);
-    throw error;
-  }
 }
 
 // ═══════════════════════════════════════════════
@@ -347,15 +266,6 @@ async function startupCatchUp() {
   console.log('[WeeklyScheduler] 🔍 Checking for missed weekly jobs...');
 
   try {
-    // 1. Check if reports were generated this week (should happen Sunday night)
-    if (isSundayNightOrLater()) {
-      const reportsRan = await CronLog.hasRunForWeek(REPORT_GEN_JOB, getWeekKey());
-      if (!reportsRan) {
-        console.log('[WeeklyScheduler] ⚡ Missed report generation — running now');
-        await executeWeeklyReportGeneration('startup-catchup');
-      }
-    }
-
     // 2. Check if emails were sent this week (should happen Monday)
     if (isMondayOrLater()) {
       const emailsSent = await isWeeklyEmailComplete(getWeekKey());
@@ -382,19 +292,15 @@ export async function getEmailScheduleStatus() {
 
   const [
     lastEmailRun,
-    lastReportRun,
     lastSiteAnalyticsRun,
     currentEmailRun,
     emailThisWeek,
-    reportThisWeek,
     siteAnalyticsThisWeek,
   ] = await Promise.all([
     CronLog.getLastSuccessfulRun(JOB_NAME),
-    CronLog.getLastSuccessfulRun(REPORT_GEN_JOB),
     CronLog.getLastSuccessfulRun(SITE_ANALYTICS_JOB),
     CronLog.findOne({ jobName: JOB_NAME, weekKey }).lean(),
     isWeeklyEmailComplete(weekKey),
-    CronLog.hasRunForWeek(REPORT_GEN_JOB, weekKey),
     CronLog.hasRunForWeek(SITE_ANALYTICS_JOB, weekKey),
   ]);
 
@@ -420,7 +326,7 @@ export async function getEmailScheduleStatus() {
   return {
     currentWeek: weekKey,
     weeklyEmails: {
-      sentThisWeek: emailThisWeek,
+      sentThisWeek: emailThisWeek && (currentEmailRun?.sentCount||0)>0,
       lastRun: lastEmailRun
         ? {
             weekKey: lastEmailRun.weekKey,
@@ -444,14 +350,9 @@ export async function getEmailScheduleStatus() {
       },
     },
     weeklyReports: {
-      generatedThisWeek: reportThisWeek,
-      lastRun: lastReportRun
-        ? {
-            weekKey: lastReportRun.weekKey,
-            executedAt: lastReportRun.executedAt,
-            status: lastReportRun.status,
-          }
-        : null,
+      generatedThisWeek: (currentEmailRun?.sentCount || 0)>0,
+      source: 'weekly-email-brief',
+      skipped: (currentEmailRun?.results || []).filter(r=>r.status==='skipped').map(r=>r.error),
     },
     siteAnalyticsReport: {
       sentThisWeek: siteAnalyticsThisWeek,
@@ -474,6 +375,7 @@ export async function getEmailScheduleStatus() {
       ? '⚠️ Founder QA copy disabled, invalid or addressed to a different inbox; customer send success is not founder delivery'
       : adminCopyCounts.missingCount > 0 || adminCopyCounts.unverifiedCount > 0
         ? '⚠️ Some admin report copies are missing or unverified; inspect provider receipts, do not resend customers'
+        : emailThisWeek && !currentEmailRun?.sentCount ? 'No eligible customer deliveries this week'
         : emailThisWeek
           ? '✅ Customer sends accepted; admin copy included (inbox delivery not verified)'
           : isMondayOrLater()
@@ -514,17 +416,6 @@ export function initWeeklyEmailScheduler() {
     }
   });
   console.log('[WeeklyScheduler] Primary cron: Monday 09:00 Europe/Tallinn, after weekly scoring');
-
-  // ── REPORT GENERATION: Sunday at 11:30 PM UTC ──
-  cron.schedule('30 23 * * 0', async () => {
-    console.log('[WeeklyScheduler] ⏰ Sunday 11:30 PM cron triggered');
-    try {
-      await executeWeeklyReportGeneration('cron');
-    } catch (err) {
-      console.error('[WeeklyScheduler] Report generation cron error:', err.message);
-    }
-  });
-  console.log('[WeeklyScheduler] ⏰ Report generation cron: Sunday 11:30 PM UTC');
 
   // ── SITE ANALYTICS REPORT: Monday at 7:30 AM UTC ──
   cron.schedule('30 7 * * 1', async () => {

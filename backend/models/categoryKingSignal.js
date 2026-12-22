@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 
 const categoryKingSignalSchema = new mongoose.Schema(
   {
+    evidenceVersion:Number,
     orgId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
@@ -209,7 +210,7 @@ const categoryKingSignalSchema = new mongoose.Schema(
           'pipedrive',
           'basecamp',
           'slack',
-          'calendar',
+          'calendar','microsoft-outlook','google-calendar',
         ],
       },
     ],

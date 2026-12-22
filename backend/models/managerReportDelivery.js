@@ -34,6 +34,10 @@ const managerReportDeliverySchema = new mongoose.Schema({
   weekKey: { type: String, required: true },
   templateVersion: { type: String, default: 'manager-intelligence-1' },
   status: { type: String, enum: ['claimed', 'sent', 'delivered', 'bounced', 'failed', 'cancelled', 'unknown'], default: 'claimed' },
+  // Responses are separate from the immutable, delivered report.
+  decisions: {type:Map,of:new mongoose.Schema({
+    status:{type:String,enum:['started','skipped'],required:true},recordedAt:{type:Date,required:true}
+  },{_id:false})},
   digestSnapshot: { type: digestSnapshotSchema, default: undefined },
   providerMessageId: String, attemptCount: { type: Number, default: 0 },
   lastErrorCode: String, sentAt: Date, claimedAt: Date,

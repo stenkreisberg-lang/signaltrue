@@ -40,7 +40,7 @@ describe('automatic work-pattern insight gates', () => {
   it('supports a tenant-scoped pilot instead of enabling every organization', () => {
     const previous = process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_SLUG;
     process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_SLUG = 'tehnopol';
-    expect(pilotOrganizationFilter()).toEqual({ slug: 'tehnopol' });
+    expect(pilotOrganizationFilter()).toEqual({ _id: '6a509c2e85ba56cdc945b3c7' });
     if (previous === undefined) delete process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_SLUG;
     else process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_SLUG = previous;
   });

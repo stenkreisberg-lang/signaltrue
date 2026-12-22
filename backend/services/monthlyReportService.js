@@ -1,9 +1,11 @@
+import { issuedOutcomes } from './weeklyActionOutcomes.js';
 import { supplement } from './v5/report.js';
 import {readScopeActivity} from './workPatternBrief28.js';
 import {rollingReportingWeeks} from '../utils/reportingPeriods.js';
 import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
 import {currentReportRecipients,verifyClaimRecipients} from './reportRecipients.js';
 import MonthlyReport from '../models/monthlyReport.js';
+import {monthlyMailTotals} from './closedMailWeeks.js';
 import TeamState from '../models/teamState.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
@@ -54,7 +56,7 @@ export async function generateMonthlyReportForOrg(orgId) {
     periodStart.setDate(periodStart.getDate() - 30);
 
     const minimumTeamSize = await resolveMinimumTeamSize(orgId);
-    const allTeams = await Team.find({ orgId, isActive: { $ne: false } });
+    const allTeams = await Team.find({ orgId, analyticsEnabled:{$ne:false}, isActive: { $ne: false } });
     const memberCounts = await User.aggregate([
       { $match: { orgId, accountStatus: { $ne: 'inactive' } } },
       { $group: { _id: '$teamId', count: { $sum: 1 } } },
@@ -114,7 +116,8 @@ export async function generateMonthlyReportForOrg(orgId) {
 
     const mailZone=(await Organization.findById(orgId).select('settings.timezone').lean())?.settings?.timezone||'UTC';
     const closed=rollingReportingWeeks(periodEnd,mailZone,4);
-    const mail=await readMailSeries(orgId,{weeks:[{start:closed[0].start,end:closed.at(-1).end}]});
+    let mail=await readMailSeries(orgId,{weeks:[{start:closed[0].start,end:closed.at(-1).end}]});
+    if(!mail.length)mail=monthlyMailTotals(await readMailSeries(orgId,{weeks:closed}));
     const activity=await readScopeActivity(orgId,{minimum:minimumTeamSize,weeks:closed});
     const total = key => {
       const points=activity?.metrics.find(m=>m.key===key)?.points;
@@ -169,6 +172,7 @@ export async function generateMonthlyReportForOrg(orgId) {
     const latestOutcomes = reviews.map(action => [action.outcome28, action.outcome14].find(review =>
       review?.measuredAt >= periodStart && review.measuredAt <= periodEnd));
     const actionOutcomes = {
+      weekly: await issuedOutcomes(orgId, periodStart, periodEnd, minimumTeamSize, representedTeams),
       managerReviewed: latestOutcomes.length,
       managerImproved: latestOutcomes.filter(review => review?.status === 'improved').length,
       managerInsufficient: latestOutcomes.filter(review => review?.status === 'insufficient_evidence').length,
@@ -234,7 +238,7 @@ export async function generateMonthlyReportForOrg(orgId) {
  */
 async function calculateOrgHealth(teams, orgId, periodStart, periodEnd) {
   // Use BehavioralDriftIndex as the source of BDI scores and zone distribution
-  const bdiRecords = await BehavioralDriftIndex.find({
+  const bdiRecords = await BehavioralDriftIndex.find({evidenceVersion:2,
     orgId, teamId: { $in: teams.map(team => team._id) }, driftScore: { $type: 'number' },
     periodStart: { $gte: periodStart, $lte: periodEnd },
   }).sort({ periodStart: -1 });
@@ -319,7 +323,7 @@ async function identifyPersistentRisks(teams, periodStart, periodEnd) {
   const persistentRisks = [];
 
   // Get all TeamStates in period — field is weekStart, not weekEnd
-  const teamStates = await TeamState.find({
+  const teamStates = await TeamState.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     weekStart: { $gte: periodStart, $lte: periodEnd },
   })
@@ -501,7 +505,7 @@ async function calculateExecutionSignals(teams, periodStart, periodEnd) {
   const teamIds = teams.map((t) => t._id);
 
   // Get latest TeamStates for execution drag — field is weekStart not weekEnd
-  const teamStates = await TeamState.find({
+  const teamStates = await TeamState.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     weekStart: { $gte: periodStart, $lte: periodEnd },
   }).sort({ weekStart: -1 });
@@ -659,7 +663,7 @@ async function getTopStructuralDrivers(teams, periodStart, periodEnd) {
   const teamIds = teams.map((t) => t._id);
 
   // BehavioralDriftIndex has topDrivers array with signal contributions
-  const bdiRecords = await BehavioralDriftIndex.find({
+  const bdiRecords = await BehavioralDriftIndex.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     periodStart: { $gte: periodStart, $lte: periodEnd },
   });
@@ -797,6 +801,19 @@ export function generateMonthlyEmailHTML({ org, report }) {
   const readiness = report.dataReadiness || {};
   const health = report.orgHealth || {};
   const outcomes = report.actionOutcomes || {};
+  const weeklyRows = ['organisation','teams'].map(scope => {
+    const row = outcomes.weekly?.[scope];
+    if (!row || !(row.reviewed + row.skipped + row.unconfirmed)) return '';
+    const title = scope === 'teams' ? t('Team recommendations','Tiimide nädalasoovitused') :
+      t('Organisation recommendations','Kogu organisatsiooni nädalasoovitused');
+    return '<p><strong>' + title + '</strong><br>' + [
+      [t('Started','Alustatud'),row.reviewed],
+      [t('Skipped','Vahele jäetud'),row.skipped],
+      [t('Unconfirmed','Kinnitamata'),row.unconfirmed],
+      [t('Comparable results for started actions','Alustatud tegevuste võrreldavad tulemused'),row.measured],
+      [t('Target met','Eesmärk täidetud'),row.met],
+    ].map(([label,count])=>label + ' ' + value(count)).join(' · ') + '</p>';
+  }).join('');
   const rawUrl = process.env.FRONTEND_URL || 'https://www.signaltrue.ai';
   const appUrl = escapeHtml(rawUrl.replace(/\/$/, ''));
   const title = monthlyTitle(org, report);
@@ -852,6 +869,7 @@ ${[
 ${(health.outlookMail||[]).filter(m=>mailLabels[m.key]).map(m=>stat(mailLabels[m.key][language==='et'?0:1]+t(' (28 complete days)',' (28 täispäeva)'),value(m.current,m.unit==='%'?'%':m.unit==='min'?' min':''))).join('')}</table>
 <p style="color:#52646a;font-size:13px">${t('Weeks represented','Esindatud nädalaid')} · ${t('Calendar','Kalender')} ${value(readiness.calendarWeeks)} · ${t('Messaging','Sõnumid')} ${value(readiness.messagingWeeks)}. ${t('Messaging share uses all observed messages in eligible weeks.','Sõnumite osakaal põhineb kõigil piisava katvusega nädalatel mõõdetud sõnumitel.')}</p>
 <h2 style="font-size:18px">${t("Did last month's actions work?",'Mis muutus pärast juhtimisotsuseid?')}</h2>
+${weeklyRows}
 ${Number.isFinite(outcomes.managerReviewed) ? '<p>' + t('Manager actions reviewed','Järelkontrollitud juhtimistegevusi') + ': ' + value(outcomes.managerReviewed) + ' · ' + t('Improved','Soovitud suunas muutunud') + ': ' + value(outcomes.managerImproved) + ' · ' + t('Insufficient evidence','Andmeid ei piisa') + ': ' + value(outcomes.managerInsufficient) + '</p>' : ''}
 ${measured.length ? '<ul>'+measured.map(item=>`<li><strong>${escapeHtml(item.title)}</strong> ${escapeHtml(value(item.percentChange,'%'))}</li>`).join('')+'</ul>' : '<p>'+t('No additional intervention has a recorded before-and-after result for this period.','Teiste tegevuste kohta pole selle perioodi enne-pärast tulemust salvestatud.')+'</p>'}
 <p>${t('Other changes may also explain an observed result.','Mõõdetud muutusel võib olla ka teisi põhjuseid.')}</p>
@@ -904,10 +922,12 @@ export async function claimMonthlyDispatch(orgId, periodEnd, recipientCount) {
   return { dispatchId, skipped: false };
 }
 
+import {accountAccess} from './organisationAccess.js';
 export async function sendMonthlyReportEmail(orgId, report, { previewOnly = false } = {}) {
   const org = await Organization.findById(orgId);
   if (!org) throw new Error(`[MonthlyReport] Org ${orgId} not found`);
 
+  if(!previewOnly && !accountAccess(org).canAccessFeatures)return {skipped:true,reason:'ineligible'};
   const periodLabel = new Date(report.periodEnd).toLocaleDateString(monthlyLanguage(org) === 'et' ? 'et-EE' : 'en-GB', {
     timeZone: org.settings?.timezone || 'UTC',
     month: 'long',
@@ -917,7 +937,7 @@ export async function sendMonthlyReportEmail(orgId, report, { previewOnly = fals
   const html = await supplement(generateMonthlyEmailHTML({ org, report }),orgId,'leadership',org.settings?.reportLanguage,org.settings?.timezone||'UTC');
 
   // Match the HR-approved organisation-wide weekly report recipient policy.
-  const recipients = previewOnly ? [] : await currentReportRecipients(orgId);
+  const recipients = previewOnly ? [] : await currentReportRecipients(orgId, {forDelivery:true});
 
   // ── Data quality gate: never send unmeasured report to clients ──────────────
   const hasData = reportHasRealData(report);

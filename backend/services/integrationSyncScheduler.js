@@ -22,6 +22,7 @@ import { detectSignals } from './signalGenerationService.js';
 import { bridgeAllOrgSignals } from './signalBridgeService.js';
 import { computeDayForOrg } from './engagementDailyAggregationService.js';
 import { classifyManagerOneOnOnesForOrgDay } from './managerOneOnOneClassifier.js';
+import {eligibleIds} from './organisationAccess.js';
 import IntegrationConnection from '../models/integrationConnection.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 import CategoryKingSignal from '../models/categoryKingSignal.js';
@@ -51,7 +52,30 @@ let microsoftReconciliationInFlight = null;
  * Schedule all integration sync jobs
  * Call this from server.js startup
  */
+async function runPilotAnalysis() {
+  try {
+    const { runAutomaticWorkPatternAnalysis } = await import(
+      './controlReview/automaticWorkPatternAnalysisService.js'
+    );
+    const result = await runAutomaticWorkPatternAnalysis();
+    for (const run of result.results || []) {
+      const counts = {};
+      for (const team of Object.values(run.teams || {})) {
+        counts[team.status] = (counts[team.status] || 0) + 1;
+      }
+      console.info('[PilotAnalysis]', run.status || run.reason, JSON.stringify(counts));
+    }
+  } catch (error) {
+    console.error('Automatic work-pattern analysis failed:', error.message);
+  }
+}
+
 export function scheduleIntegrationJobs() {
+  // Recover the last closed week if Monday's pilot selection was missed. The
+  // unique tenant/week lease prevents reprocessing a completed period.
+  if (process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ENABLED === 'true') {
+    setTimeout(runPilotAnalysis, 70000).unref();
+  }
   setTimeout(refreshDirectories, 10000).unref();
   cron.schedule('47 * * * *', refreshDirectories);
   if (process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) setTimeout(syncApprovedMail, 30000).unref();
@@ -106,17 +130,7 @@ export function scheduleIntegrationJobs() {
   cron.schedule('0 5 * * 1', async () => {
     console.log('⏰ Computing weekly metric rollups...');
     await runWeeklyRollups();
-    try {
-      const { runAutomaticWorkPatternAnalysis } = await import(
-        './controlReview/automaticWorkPatternAnalysisService.js'
-      );
-      const result = await runAutomaticWorkPatternAnalysis();
-      if (!result.skipped) {
-        console.log(`✅ Automatic work-pattern analysis: ${result.processed} tenant(s)`);
-      }
-    } catch (error) {
-      console.error('❌ Automatic work-pattern analysis failed:', error.message);
-    }
+    await runPilotAnalysis();
   });
 
   console.log('✅ Integration jobs scheduled');
@@ -328,6 +342,7 @@ export async function reconcilePendingMicrosoftCompanyAccess({
   }).distinct('orgId');
   const organizations = await Organization.find({
     ...ACTIVE_ORG_FILTER,
+    _id: {$in:await eligibleIds()},
     'integrations.microsoft.tenantId': { $exists: true, $ne: null },
     $and: [
       {
@@ -744,13 +759,15 @@ async function getActiveOrgs() {
   const connectionOrgCandidates = await IntegrationConnection.find({
     status: 'connected',
   }).distinct('orgId');
+  const allowed = await eligibleIds();
   const connectionOrgs = await Organization.find({
     ...ACTIVE_ORG_FILTER,
-    _id: { $in: connectionOrgCandidates },
+    _id: { $in: connectionOrgCandidates.filter(id=>allowed.some(x=>String(x)===String(id))) },
   }).distinct('_id');
 
   // Get orgs with core integrations (Slack, Microsoft, Google) stored directly
   const coreIntegrationOrgs = await Organization.find({
+    _id: {$in:allowed},
     ...ACTIVE_ORG_FILTER,
     $or: [
       {

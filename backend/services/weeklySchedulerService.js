@@ -3,6 +3,7 @@
  * Orchestrates weekly diagnosis pipeline: metrics → baselines → risks → state → actions
  */
 
+import { eligibleIds } from './organisationAccess.js';
 import Team from '../models/team.js';
 import CronLog from '../models/cronLog.js';
 import {
@@ -57,7 +58,7 @@ function getNextWeeklyRun(date = new Date()) {
 async function runWeeklyDiagnosis(weekStart = getPreviousWeekStart()) {
   console.log('[Weekly Diagnosis] Starting weekly diagnosis job...');
 
-  const teams = await Team.find({ isActive: { $ne: false } });
+  const teams = await Team.find({orgId:{$in:await eligibleIds()},analyticsEnabled:{$ne:false},isActive:{$ne:false}});
 
   const results = {
     processed: 0,
@@ -73,7 +74,7 @@ async function runWeeklyDiagnosis(weekStart = getPreviousWeekStart()) {
 
   for (const team of teams) {
     try {
-      await processTeam(team._id, weekStart, results);
+      if(!await processTeam(team._id, weekStart, results)){results.suppressed=(results.suppressed||0)+1;continue;}
       results.processed++;
     } catch (error) {
       console.error(`[Weekly Diagnosis] Error processing team ${team._id}:`, error);
@@ -97,6 +98,7 @@ async function processTeam(teamId, weekStart, results) {
 
   // Step 1: Calculate all 3 risk types
   const overloadRisk = await calculateOverloadRisk(teamId, weekStart);
+  if(overloadRisk.suppressed)return false;
   const executionRisk = await calculateExecutionRisk(teamId, weekStart);
   const retentionStrainRisk = await calculateRetentionStrainRisk(teamId, weekStart);
 
@@ -104,6 +106,7 @@ async function processTeam(teamId, weekStart, results) {
   const risks = [overloadRisk?.risk, executionRisk?.risk, retentionStrainRisk?.risk].filter(Boolean);
   const teamState = await determineTeamState(teamId, weekStart, risks);
 
+  if(!teamState)return false;
   // Track state in summary
   results.summary[teamState.state]++;
 
@@ -118,6 +121,7 @@ async function processTeam(teamId, weekStart, results) {
   console.log(
     `[Weekly Diagnosis] Team ${teamId} is ${teamState.state} (confidence: ${teamState.confidence})`
   );
+  return true;
 }
 
 /**
@@ -171,7 +175,7 @@ async function runManagerOverloadCycle(weekStart) {
   console.log('[ManagerOverload] Starting weekly manager-overload scoring...');
   const weekStartStr = weekStart.toISOString().split('T')[0];
 
-  const teams = await Team.find({ isActive: { $ne: false } })
+  const teams = await Team.find({orgId:{$in:await eligibleIds()},analyticsEnabled:{$ne:false},isActive:{$ne:false}})
     .select('orgId')
     .lean();
   const orgIds = [...new Set(teams.map((t) => String(t.orgId)).filter(Boolean))];
@@ -206,7 +210,7 @@ async function runManagerOverloadCycle(weekStart) {
 async function runEngagementStrainCycle(weekStart) {
   console.log('[EngagementStrain] Starting weekly engagement strain scoring...');
 
-  const teams = await Team.find({ isActive: { $ne: false } })
+  const teams = await Team.find({orgId:{$in:await eligibleIds()},analyticsEnabled:{$ne:false},isActive:{$ne:false}})
     .select('orgId')
     .lean();
   const orgIds = [...new Set(teams.map((t) => String(t.orgId)).filter(Boolean))];
