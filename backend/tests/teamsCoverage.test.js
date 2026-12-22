@@ -1,5 +1,5 @@
 import { test, afterEach, expect, jest } from '@jest/globals';
-import { MicrosoftAdapter } from '../services/coreIntegrationAdapters.js';
+import { MicrosoftAdapter, teamsChannelPacer, fetchGraphCollection } from '../services/coreIntegrationAdapters.js';
 import { teamsPollEvidence, countTeamsFailure } from '../services/teamsCoverage.js';
 import { deriveSourceMeasurementStatus } from '../services/sourceMeasurementStatus.js';
 import { MICROSOFT_TEAMS_APPLICATION_ROLES } from '../config/microsoftPermissions.js';
@@ -183,4 +183,18 @@ test('failure buckets do not contain raw IDs or upstream messages', () => {
     messages_unavailable: 1,
     messages_other: 1,
   });
+});
+
+test('channel collection paces pages and defers the poll on a long Graph cooldown',async()=>{
+  let t = 0;
+  const pacer = teamsChannelPacer(()=>t,async ms=>{t+=ms;});
+  for(let i=0;i<5;i++)await pacer.wait();
+  expect(t).toBe(1100);
+  const mock=jest.spyOn(global,'fetch').mockResolvedValue({
+    ...denied, status:429, headers:{get:()=> '120'},
+  });
+  const read=()=>fetchGraphCollection('page','test',{pacer,maxRetryDelayMs:90000});
+  await expect(read()).rejects.toMatchObject({status:429});
+  await expect(read()).rejects.toMatchObject({status:429});
+  expect(mock).toHaveBeenCalledTimes(1);
 });

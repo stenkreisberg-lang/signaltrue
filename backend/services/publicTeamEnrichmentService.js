@@ -1,7 +1,7 @@
 import { reportingMinimum } from '../utils/reportingMinimum.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import * as cheerio from 'cheerio';
+import { parse } from 'parse5';
 import Organization from '../models/organizationModel.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
@@ -226,12 +226,32 @@ async function fetchPublicHtml(inputUrl, origin, redirectsRemaining = 3) {
   return { url, html };
 }
 
+// The public site importer only needs a DOM tree and text. Walk iteratively
+// so documents with deeply nested elements cannot exhaust the call stack.
+const omitFromText = new Set(['script','style','noscript','svg','nav','footer','form']);
+const attr = (node,key) => node.attrs?.find(item=>item.name===key)?.value || '';
+function* descendants(root, omit) {
+  const stack = [...(root?.childNodes || [])].reverse();
+  while (stack.length) {
+    const node=stack.pop();
+    if (omit?.has(node.tagName)) continue;
+    yield node;
+    const children=node.childNodes || [];
+    for(let i=children.length-1;i>=0;i--)stack.push(children[i]);
+  }
+}
+function pageText(root,omit) {
+  const values=[];
+  for(const node of descendants(root,omit)) if(node.nodeName==='#text')values.push(node.value);
+  return values.join('');
+}
 export function extractPublicTeamPage(html, pageUrl) {
-  const $ = cheerio.load(html);
+  const nodes = [...descendants(parse(html))];
+  const links = nodes.filter(node=>node.tagName==='a' && attr(node,'href'));
   const people = [];
-  $('script[type="application/ld+json"]').each((_, element) => {
+  nodes.filter(node=>node.tagName==='script' && attr(node,'type')==='application/ld+json').forEach(element=>{
     try {
-      const parsed = JSON.parse($(element).text());
+      const parsed = JSON.parse(pageText(element));
       const nodes = Array.isArray(parsed) ? parsed : [parsed];
       const walk = (node) => {
         if (!node || typeof node !== 'object') return;
@@ -255,9 +275,9 @@ export function extractPublicTeamPage(html, pageUrl) {
   });
 
   const candidateLinks = [];
-  $('a[href]').each((_, element) => {
-    const label = normalizeText($(element).text());
-    const href = $(element).attr('href');
+  links.forEach(element => {
+    const label = normalizeText(pageText(element));
+    const href = attr(element,'href');
     if (!href || !TEAM_LINK_PATTERN.test(`${label} ${href}`)) return;
     try {
       const url = new URL(href, pageUrl);
@@ -271,8 +291,8 @@ export function extractPublicTeamPage(html, pageUrl) {
 
   // Many company sites do not publish Person JSON-LD. Team cards commonly include
   // a mailto link, which gives us a reliable way to find the surrounding name/title block.
-  $('a[href^="mailto:"]').each((_, element) => {
-    const email = normalizeText($(element).attr('href'))
+  links.filter(node=>/^mailto:/i.test(attr(node,'href'))).forEach(element=>{
+    const email = normalizeText(attr(element,'href'))
       .replace(/^mailto:/i, '')
       .split('?')[0];
     const mailbox = email.split('@')[0].toLowerCase();
@@ -281,17 +301,14 @@ export function extractPublicTeamPage(html, pageUrl) {
       return;
     }
 
-    let container = $(element);
+    let container = element;
     for (let depth = 0; depth < 7; depth += 1) {
-      container = container.parent();
-      if (!container.length) break;
-      const tokens = container
-        .find(
-          'h1,h2,h3,h4,h5,h6,p,span,[class*="name"],[class*="nimi"],[class*="title"],[class*="role"],[class*="position"],[class*="perekonnanimi"],[class*="meta-data"]'
-        )
-        .map((__, token) => normalizeText($(token).text()))
-        .get()
-        .filter((value, index, values) => value && values.indexOf(value) === index);
+      container = container.parentNode;
+      if (!container?.tagName) break;
+      const tokens = [...new Set([...descendants(container,omitFromText)]
+        .filter(node=>/^(h[1-6]|p|span)$/.test(node.tagName) ||
+          /name|nimi|title|role|position|meta-data/.test(attr(node,'class')))
+        .map(token=>normalizeText(pageText(token,omitFromText))).filter(Boolean))];
       const name = tokens.find((value) => {
         const normalized = normalizeName(value);
         return normalized === localName || normalized.includes(localName);
@@ -310,8 +327,8 @@ export function extractPublicTeamPage(html, pageUrl) {
     }
   });
 
-  $('script,style,noscript,svg,nav,footer,form').remove();
-  const text = normalizeText($('body').text()).slice(0, MAX_TEXT_CHARS);
+  const body=nodes.find(node=>node.tagName==='body');
+  const text = normalizeText(pageText(body,omitFromText)).slice(0, MAX_TEXT_CHARS);
   const deduplicatedPeople = [
     ...new Map(people.map((person) => [normalizeName(person.name), person])).values(),
   ];
