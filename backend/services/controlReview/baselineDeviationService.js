@@ -111,6 +111,19 @@ function directionOf(deviationScore, threshold) {
  * Observe one metric for one team in one period against its own baseline.
  * Persists a SignalObservation and returns it.
  */
+export function comparableWeeks(current,history) {
+  const matches=[];
+  let boundary=+current.periodStart;
+  for(const row of history) {
+    if(row.algorithmVersion!==current.algorithmVersion || row.analysisBasis!==current.analysisBasis)break;
+    if(current.analysisBasis && (+row.periodEnd!==boundary || row.suppressed ||
+      row.groupSize!==current.groupSize || row.contributorCount!==current.contributorCount))break;
+    matches.push(row);
+    boundary=+row.periodStart;
+  }
+  return matches.reverse();
+}
+
 export async function observeMetric({
   tenantId,
   teamId,
@@ -120,13 +133,14 @@ export async function observeMetric({
   persist = true,
 }) {
   const [currentRow, priorRows] = await Promise.all([
-    TeamWorkPatternMetric.findOne({ tenantId, teamId, metric, periodStart }).lean(),
+    TeamWorkPatternMetric.findOne({ tenantId, teamId, metric, periodStart }).select('+analysisBasis').lean(),
     TeamWorkPatternMetric.find({
       tenantId,
       teamId,
       metric,
       periodStart: { $lt: periodStart },
     })
+      .select('+analysisBasis')
       .sort({ periodStart: -1 })
       .limit(BASELINE_WEEKS_DEFAULT)
       .lean(),
@@ -134,7 +148,7 @@ export async function observeMetric({
 
   if (!currentRow) return null;
 
-  const orderedPrior = [...priorRows].reverse();
+  const orderedPrior = comparableWeeks(currentRow,priorRows);
   const baseline = buildBaseline(orderedPrior);
 
   const observation = {
@@ -146,7 +160,7 @@ export async function observeMetric({
     currentValue: currentRow.value,
     dataCoverage: currentRow.dataCoverage,
     dataQuality: currentRow.dataQuality,
-    algorithmVersion: ALGORITHM_VERSION,
+    algorithmVersion: currentRow.algorithmVersion || ALGORITHM_VERSION,
     baseline: {
       startDate: baseline.startDate,
       endDate: baseline.endDate,
