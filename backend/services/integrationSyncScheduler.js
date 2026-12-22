@@ -22,6 +22,7 @@ import { detectSignals } from './signalGenerationService.js';
 import { bridgeAllOrgSignals } from './signalBridgeService.js';
 import { computeDayForOrg } from './engagementDailyAggregationService.js';
 import { classifyManagerOneOnOnesForOrgDay } from './managerOneOnOneClassifier.js';
+import {eligibleIds} from './organisationAccess.js';
 import IntegrationConnection from '../models/integrationConnection.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 import CategoryKingSignal from '../models/categoryKingSignal.js';
@@ -328,6 +329,7 @@ export async function reconcilePendingMicrosoftCompanyAccess({
   }).distinct('orgId');
   const organizations = await Organization.find({
     ...ACTIVE_ORG_FILTER,
+    _id: {$in:await eligibleIds()},
     'integrations.microsoft.tenantId': { $exists: true, $ne: null },
     $and: [
       {
@@ -744,13 +746,15 @@ async function getActiveOrgs() {
   const connectionOrgCandidates = await IntegrationConnection.find({
     status: 'connected',
   }).distinct('orgId');
+  const allowed = await eligibleIds();
   const connectionOrgs = await Organization.find({
     ...ACTIVE_ORG_FILTER,
-    _id: { $in: connectionOrgCandidates },
+    _id: { $in: connectionOrgCandidates.filter(id=>allowed.some(x=>String(x)===String(id))) },
   }).distinct('_id');
 
   // Get orgs with core integrations (Slack, Microsoft, Google) stored directly
   const coreIntegrationOrgs = await Organization.find({
+    _id: {$in:allowed},
     ...ACTIVE_ORG_FILTER,
     $or: [
       {

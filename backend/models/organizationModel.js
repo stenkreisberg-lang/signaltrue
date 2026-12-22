@@ -23,6 +23,7 @@ const organizationSchema = new mongoose.Schema(
     size: { type: String },
     subscription: {
       plan: { type: String, default: 'free' },
+      expiresAt: Date,
       status: { type: String, default: 'active' },
     },
 
@@ -341,6 +342,9 @@ const organizationSchema = new mongoose.Schema(
 
     // Stripe payment info
     stripeCustomerId: { type: String },
+    stripeSubscriptionId: String,
+    stripeLastEventId: String,
+    stripeLastEventTime: Number,
     paymentMethod: {
       last4: { type: String },
       brand: { type: String },

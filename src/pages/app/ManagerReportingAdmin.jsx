@@ -454,18 +454,28 @@ export default function ManagerReportingAdmin() {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {['pending', 'invited'].includes(a.status) && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className={secondary}
-                        onClick={() => send(a.id)}
-                      >
-                        {a.status === 'invited'
-                          ? tr('Resend invitation', 'Saada kutse uuesti')
-                          : tr('Send invitation', 'Saada kutse')}
-                      </button>
+                    {assignedTeam?.analyticsEnabled === false && (
+                      <p className="text-sm text-amber-800">
+                        {tr(
+                          'Team analytics are disabled. Review this team before inviting.',
+                          'Tiimi analüüs on välja lülitatud. Enne kutse saatmist kontrolli tiimi seadeid.'
+                        )}
+                      </p>
                     )}
+                    {assignedTeam &&
+                      assignedTeam.analyticsEnabled !== false &&
+                      ['pending', 'invited'].includes(a.status) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={secondary}
+                          onClick={() => send(a.id)}
+                        >
+                          {a.status === 'invited'
+                            ? tr('Resend invitation', 'Saada kutse uuesti')
+                            : tr('Send invitation', 'Saada kutse')}
+                        </button>
+                      )}
                     {a.status !== 'revoked' && (
                       <button
                         type="button"

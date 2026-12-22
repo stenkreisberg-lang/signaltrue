@@ -345,7 +345,8 @@ router.post('/feedback', requireHROrAdmin, requireOrgContext, async (req, res) =
 // POST /api/weekly-brief/:orgId/send — trigger manual send
 router.post('/:orgId/send', requireHROrAdmin, requireOrganizationAccess(), async (req, res) => {
   try {
-    await sendWeeklyBrief(req.params.orgId);
+    const result=await sendWeeklyBrief(req.params.orgId);
+    if(result?.skipped)return res.json(result);
     res.json({ message: 'Weekly HR brief sent.' });
   } catch (err) {
     res.status(500).json({ message: err.message });

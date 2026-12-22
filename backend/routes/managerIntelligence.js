@@ -96,12 +96,12 @@ router.get('/admin/directory',requireAdmin,async(req,res)=>{
   const [users,teams,assignments,policy] = await Promise.all([
     User.find({orgId,accountStatus:{$in:['active','pending']},email:{$exists:true,$ne:''}})
       .select('_id name email role accountStatus teamId').sort({name:1}).limit(250).lean(),
-    Team.find({orgId,isActive:{$ne:false}}).select('_id name').sort({name:1}).lean(),
+    Team.find({orgId,isActive:{$ne:false}}).select('_id name analyticsEnabled').sort({name:1}).lean(),
     ManagerAssignment.find({orgId}).select('managerUserId teamId status weeklyEmailEnabled exportEnabled activatedAt invitedAt revokedAt').lean(),
     resolveOrgMinimum(orgId),
   ]);
   noStore(res).json({users:users.map(u=>({id:id(u._id),name:u.name,email:u.email,role:u.role,accountStatus:u.accountStatus,teamId:id(u.teamId)})),
-    teams:teams.map(t=>({id:id(t._id),name:t.name})),
+    teams:teams.map(t=>({id:id(t._id),name:t.name,analyticsEnabled:t.analyticsEnabled!==false})),
     assignments:assignments.map(a=>({id:id(a._id),managerUserId:id(a.managerUserId),teamId:id(a.teamId),
       status:a.status,weeklyEmailEnabled:a.weeklyEmailEnabled,exportEnabled:a.exportEnabled,activatedAt:a.activatedAt,invitedAt:a.invitedAt,revokedAt:a.revokedAt})),
     ...policy});
@@ -113,7 +113,7 @@ router.post('/admin/assignments',requireAdmin,async(req,res)=>{
   const orgId=req.managerAdmin.orgId;
   const [user,team]=await Promise.all([
     User.findOne({_id:managerUserId,orgId,accountStatus:{$in:['active','pending']}}).select('_id email').lean(),
-    Team.findOne({_id:teamId,orgId,isActive:{$ne:false}}).select('_id name structure').lean()
+    Team.findOne({_id:teamId,orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}).select('_id name structure').lean()
   ]);
   if(!user?.email||!team)return noStore(res).status(400).json({message:'Inactive or cross-organization employee/team'});
   if (team.structure?.source === 'hr' &&
@@ -143,7 +143,7 @@ router.post('/admin/assignments/:assignmentId/invite',requireAdmin,async(req,res
     return noStore(res).status(429).json({message:'Please allow at least one minute between invitations'});
   const [user,team]=await Promise.all([
     User.findOne({_id:assignment.managerUserId,orgId,accountStatus:{$in:['active','pending']}}).select('_id email').lean(),
-    Team.findOne({_id:assignment.teamId,orgId,isActive:{$ne:false}}).select('name structure').lean(),
+    Team.findOne({_id:assignment.teamId,orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}).select('name structure').lean(),
   ]);
   if(!user?.email||!team)return noStore(res).status(409).json({message:'Recipient is no longer employed or team is inactive'});
   if (team.structure?.source === 'hr' &&

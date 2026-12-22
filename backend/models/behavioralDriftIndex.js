@@ -23,6 +23,7 @@ import mongoose from 'mongoose';
  */
 const behavioralDriftIndexSchema = new mongoose.Schema(
   {
+    evidenceVersion: Number,
     orgId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',

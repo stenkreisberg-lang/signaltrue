@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
  */
 const riskWeeklySchema = new mongoose.Schema(
   {
+    evidenceVersion: Number,
     teamId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Team',

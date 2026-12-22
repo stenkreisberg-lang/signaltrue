@@ -43,3 +43,12 @@ const cursor = new Schema(
 cursor.index({ orgId: 1, tenantHash: 1 });
 export const MailItem = mongoose.models.OutlookMailItem || model('OutlookMailItem', item);
 export const MailCursor = mongoose.models.OutlookMailCursor || model('OutlookMailCursor', cursor);
+
+// Output of the same publication checks as the weekly report. No mailbox,
+// message, address, subject, roster or event-level identifiers are persisted.
+const aggregate = new Schema({
+  _id:String,orgId:{type:oid,required:true,index:true},start:Date,end:Date,
+  expiresAt:{type:Date,required:true,expires:0},
+  points:[{_id:false,key:String,value:Number,basis:String,contributors:Number}]
+},{strict:'throw',versionKey:false});
+export const ClosedMailWeek=mongoose.models.ClosedMailWeek || model('ClosedMailWeek',aggregate);

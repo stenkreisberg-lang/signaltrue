@@ -188,33 +188,11 @@ router.post(
         return res.status(400).json({ message: 'Organization is not in calibration' });
       }
 
-      // Get all teams for this org
-      const teams = await Team.find({ orgId });
-
-      // Create baseline records for each team
-      for (const team of teams) {
-        // Check if baseline already exists
-        const existingBaseline = await Baseline.findOne({ orgId, teamId: team._id });
-        if (!existingBaseline) {
-          await Baseline.create({
-            orgId,
-            teamId: team._id,
-            calibrationStartDate: org.calibration.calibrationStartDate,
-            calibrationEndDate: new Date(),
-            calibrationDay: 30,
-            isCalibrationComplete: true,
-            confidence: org.calibration.calibrationConfidence || 'Medium',
-            confidenceScore: 65,
-            // Metrics will be populated by baseline computation service
-            metrics: {},
-            sampleSize: {
-              days: 30,
-              dataPoints: 0, // will be updated by computation
-            },
-          });
-        }
-      }
-
+      const teams=await Team.find({orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}).distinct('_id');
+      const {measuredBaseline}=await import('../services/scoreEvidence.js');
+      const measured=await Baseline.find({orgId,teamId:{$in:teams},isCalibrationComplete:true}).lean();
+      if(!teams.length || !teams.every(id=>measured.some(b=>String(b.teamId)===String(id)&&measuredBaseline(b,new Date()))))
+        return res.status(409).json({message:'Validated team baselines are required before calibration can be completed.'});
       // Update org calibration state
       org.calibration.isInCalibration = false;
       org.calibration.featuresUnlocked = true;

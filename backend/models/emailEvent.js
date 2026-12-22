@@ -12,6 +12,7 @@ import mongoose from 'mongoose';
  */
 const emailEventSchema = new mongoose.Schema(
   {
+    providerEventId:{type:String,unique:true,sparse:true},
     // Provider message id, so every event for one email groups together.
     providerMessageId: {
       type: String,

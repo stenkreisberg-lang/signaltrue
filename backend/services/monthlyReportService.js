@@ -4,6 +4,7 @@ import {rollingReportingWeeks} from '../utils/reportingPeriods.js';
 import {mailLabels,readMailSeries} from './outlookMailEvidence.js';
 import {currentReportRecipients,verifyClaimRecipients} from './reportRecipients.js';
 import MonthlyReport from '../models/monthlyReport.js';
+import {monthlyMailTotals} from './closedMailWeeks.js';
 import TeamState from '../models/teamState.js';
 import Team from '../models/team.js';
 import User from '../models/user.js';
@@ -54,7 +55,7 @@ export async function generateMonthlyReportForOrg(orgId) {
     periodStart.setDate(periodStart.getDate() - 30);
 
     const minimumTeamSize = await resolveMinimumTeamSize(orgId);
-    const allTeams = await Team.find({ orgId, isActive: { $ne: false } });
+    const allTeams = await Team.find({ orgId, analyticsEnabled:{$ne:false}, isActive: { $ne: false } });
     const memberCounts = await User.aggregate([
       { $match: { orgId, accountStatus: { $ne: 'inactive' } } },
       { $group: { _id: '$teamId', count: { $sum: 1 } } },
@@ -114,7 +115,8 @@ export async function generateMonthlyReportForOrg(orgId) {
 
     const mailZone=(await Organization.findById(orgId).select('settings.timezone').lean())?.settings?.timezone||'UTC';
     const closed=rollingReportingWeeks(periodEnd,mailZone,4);
-    const mail=await readMailSeries(orgId,{weeks:[{start:closed[0].start,end:closed.at(-1).end}]});
+    let mail=await readMailSeries(orgId,{weeks:[{start:closed[0].start,end:closed.at(-1).end}]});
+    if(!mail.length)mail=monthlyMailTotals(await readMailSeries(orgId,{weeks:closed}));
     const activity=await readScopeActivity(orgId,{minimum:minimumTeamSize,weeks:closed});
     const total = key => {
       const points=activity?.metrics.find(m=>m.key===key)?.points;
@@ -234,7 +236,7 @@ export async function generateMonthlyReportForOrg(orgId) {
  */
 async function calculateOrgHealth(teams, orgId, periodStart, periodEnd) {
   // Use BehavioralDriftIndex as the source of BDI scores and zone distribution
-  const bdiRecords = await BehavioralDriftIndex.find({
+  const bdiRecords = await BehavioralDriftIndex.find({evidenceVersion:2,
     orgId, teamId: { $in: teams.map(team => team._id) }, driftScore: { $type: 'number' },
     periodStart: { $gte: periodStart, $lte: periodEnd },
   }).sort({ periodStart: -1 });
@@ -319,7 +321,7 @@ async function identifyPersistentRisks(teams, periodStart, periodEnd) {
   const persistentRisks = [];
 
   // Get all TeamStates in period — field is weekStart, not weekEnd
-  const teamStates = await TeamState.find({
+  const teamStates = await TeamState.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     weekStart: { $gte: periodStart, $lte: periodEnd },
   })
@@ -501,7 +503,7 @@ async function calculateExecutionSignals(teams, periodStart, periodEnd) {
   const teamIds = teams.map((t) => t._id);
 
   // Get latest TeamStates for execution drag — field is weekStart not weekEnd
-  const teamStates = await TeamState.find({
+  const teamStates = await TeamState.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     weekStart: { $gte: periodStart, $lte: periodEnd },
   }).sort({ weekStart: -1 });
@@ -659,7 +661,7 @@ async function getTopStructuralDrivers(teams, periodStart, periodEnd) {
   const teamIds = teams.map((t) => t._id);
 
   // BehavioralDriftIndex has topDrivers array with signal contributions
-  const bdiRecords = await BehavioralDriftIndex.find({
+  const bdiRecords = await BehavioralDriftIndex.find({evidenceVersion:2,
     teamId: { $in: teamIds },
     periodStart: { $gte: periodStart, $lte: periodEnd },
   });
@@ -904,10 +906,12 @@ export async function claimMonthlyDispatch(orgId, periodEnd, recipientCount) {
   return { dispatchId, skipped: false };
 }
 
+import {accountAccess} from './organisationAccess.js';
 export async function sendMonthlyReportEmail(orgId, report, { previewOnly = false } = {}) {
   const org = await Organization.findById(orgId);
   if (!org) throw new Error(`[MonthlyReport] Org ${orgId} not found`);
 
+  if(!previewOnly && !accountAccess(org).canAccessFeatures)return {skipped:true,reason:'ineligible'};
   const periodLabel = new Date(report.periodEnd).toLocaleDateString(monthlyLanguage(org) === 'et' ? 'et-EE' : 'en-GB', {
     timeZone: org.settings?.timezone || 'UTC',
     month: 'long',

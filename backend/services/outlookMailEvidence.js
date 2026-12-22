@@ -1,3 +1,5 @@
+import {restoreSample,persistSamples,savedWeeks,periodsToClose} from './closedMailWeeks.js';
+import {workloadRoster} from './workloadRoster.js';
 import { reportingMinimum } from '../utils/reportingMinimum.js';
 import { privateCell } from './v5/policy.js';
 import { MailCursor, MailItem } from '../models/outlookMail.js';
@@ -70,6 +72,7 @@ export function mailEvidence({
   schedule = {},
   population,
   captureBasis = false,
+  closed=new Map(),collect,
 }) {
   minimum = reportingMinimum(minimum);
   const weekend = new Intl.DateTimeFormat('en-GB', {
@@ -77,6 +80,7 @@ export function mailEvidence({
     weekday: 'short',
   });
   const replies = firstReplies(events);
+  const keyScope='outlook-basis-v1';
   const samples = weeks.map(({ start, end }) => {
     const covered = cursors.filter(
       (c) => c.eligible && !c.failed && c.from && c.until && c.from <= start && c.until >= end
@@ -131,7 +135,7 @@ export function mailEvidence({
       return {
         value: hidden ? null : value,
         contributors: people.length,
-        signature: JSON.stringify([[...owners].sort(), people, subset ? unique([...subset]) : []]),
+        signature: hash(keyScope,JSON.stringify([[...owners].sort(), people, subset ? unique([...subset]) : []])),
       };
     }
     function part(value, base, subset) {
@@ -139,7 +143,7 @@ export function mailEvidence({
       if (privateCell(subset, minimum)) return point(null, base);
       return point(value, base, set);
     }
-    return {
+    const sample={
       start,
       end,
       email_sent: point(sent.length, sent),
@@ -154,6 +158,8 @@ export function mailEvidence({
         external
       ),
     };
+    if(covered.length===cursors.length)collect?.push(sample);
+    return covered.length===cursors.length?sample:restoreSample(sample,closed.get(+start));
   });
   return Object.keys(mailLabels).map((key) => {
     const current = samples.at(-1)[key],
@@ -209,7 +215,7 @@ export function mailEvidence({
 }
 export async function readMailSeries(
   orgId,
-  { weeks, now = new Date(), teamId, memberIds, excludeManagers = false, captureBasis = false } = {}
+  { weeks, now = new Date(), teamId, memberIds, excludeManagers = false, captureBasis = false, close = false } = {}
 ) {
   if (!process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) return [];
   try {
@@ -258,10 +264,18 @@ export async function readMailSeries(
     }
     // An incomplete week is withheld by mailEvidence. Do not fetch rows for
     // such weeks unless needed to establish direct replies in a complete one.
+    if(mailActivation(org)===28){
+      // A stale sync cursor must not attest to raw events already expired by TTL.
+      const oldest=new Date(+now-28*86400000);
+      for(const c of cursors)if(c.from<oldest)c.from=oldest;
+    }
     const complete = weeks.filter(({ start, end }) =>
       cursors.every((c) => c.from <= start && c.until >= end)
     );
     if (!complete.length || complete.at(-1) !== weeks.at(-1)) return [];
+    const scope={orgId,tenantHash,cursors,minimum,schedule,teamId,excludeManagers};
+    const collect=[];
+    const closed=mailActivation(org)===28 && !close ? await savedWeeks(scope,weeks,now):new Map();
     const start = +complete[0].start;
     const since = cursors.every((c) => +c.from <= start - replyWindow)
       ? start - replyWindow
@@ -307,11 +321,36 @@ export async function readMailSeries(
       minimum,
       schedule,
       population: users.length,
-      captureBasis,
+      captureBasis,closed,collect,
     });
+    if(close && mailActivation(org)===28)return await persistSamples(scope,collect,now);
     return metrics.some((m) => m.current != null) ? metrics : [];
   } catch {
     console.warn('[OutlookMail] Evidence unavailable. Calendar and messaging retained.');
     return [];
   }
+}
+
+// Called from the authorised collection cycle only. Reads the local store,
+// never extends the Graph lookback or writes from dashboard previews.
+export async function closeMailWeeks(org,now=new Date()) {
+  if(mailActivation(org)!==28)return 0;
+  const {weekly,monthly}=periodsToClose(now,org.settings?.timezone||'UTC');
+  const {people,managerIds}=await workloadRoster(org._id);
+  const everyone=people.map(u=>id(u._id));
+  const minimum=reportingMinimum(org.settings?.minTeamSize);
+  const scopes=[{memberIds:everyone}];
+  const rest=everyone.filter(x=>!managerIds.has(x));
+  if(managerIds.size>=minimum && rest.length>=minimum)
+    scopes.push({memberIds:[...managerIds]},{memberIds:rest});
+  for(const teamId of new Set(people.map(p=>id(p.teamId)).filter(Boolean))){
+    const memberIds=people.filter(p=>id(p.teamId)===teamId && !managerIds.has(id(p._id))).map(p=>id(p._id));
+    if(memberIds.length>=minimum)scopes.push({teamId,memberIds,excludeManagers:true});
+  }
+  let saved=0;
+  for(const options of [...scopes.map(scope=>({...scope,weeks:weekly})),...(monthly.length?[{weeks:monthly}]:[])]){
+    const count=await readMailSeries(org._id,{...options,now,close:true});
+    if(Number.isInteger(count))saved+=count;
+  }
+  return saved;
 }

@@ -10,6 +10,7 @@ import ManagerReportDelivery from '../models/managerReportDelivery.js';
 import Organization,{ACTIVE_ORG_FILTER} from '../models/organizationModel.js';
 import { getScopedTeamMeasurements, validateTeamPermission,resolveOrgMinimum } from './managerIntelligenceService.js';
 
+import {accountAccess,accessFields} from './organisationAccess.js';
 const TEMPLATE='manager-intelligence-v1';
 const id=x=>String(x?._id||x||'');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -142,8 +143,8 @@ export async function readManagerDigest({user,weekKey}){
 export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options={}) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true'&&!options.forceDryRun)
    return {enabled:false,reason:'Waiting for customer HR sign-off and email QA'};
- const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean(),resolveOrgMinimum(orgId)]);
- if(!org)return {enabled:false,reason:'No tenant'};
+ const [org,config]=await Promise.all([Organization.findOne({_id:orgId,...ACTIVE_ORG_FILTER}).select(accessFields+' settings.timezone settings.rollingWorkPatternBriefEnabled').lean(),resolveOrgMinimum(orgId)]);
+ if(!accountAccess(org,now).canAccessFeatures)return {enabled:false,reason:'No current subscription, pilot or trial'};
  const rolling=org.settings?.rollingWorkPatternBriefEnabled===true;
  if(!options.forceDryRun&&!isManagerDeliveryWindow(now,config.timezone,rolling))return {skipped:'outside tenant-local Monday '+(rolling?'09:00':'08:30')};
  const assignments=await ManagerAssignment.find({orgId,status:'active',weeklyEmailEnabled:true,acceptedAt:{$ne:null},
@@ -180,6 +181,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   }
   if(!acceptedIds.length&&!missingIds.length)continue;
   if(options.forceDryRun){results.push({managerUserId,eligible:eligible.length,suppressed:missingIds.length,status:'dry_run'});continue}
+  if(!eligible.length){results.push({managerUserId,status:'no_current_measurements'});continue}
   if(!process.env.RESEND_API_KEY){results.push({managerUserId,status:'transport_not_configured'});continue}
   const snapshot={protectedMinimum:config.minimum,locale:config.locale,teams:eligible,missingScopes};
   let claim;
@@ -210,7 +212,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
     ...(packet?{attachments:packet.attachments}:{}),
-    subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'}]});
+    subject:config.locale==='et'?'SignalTrue | Sinu tiimi nädal':'SignalTrue | Your team this week',html,tags:[{name:'email_type',value:'manager-weekly-digest'},{name:'org_id',value:String(orgId)}]});
    if(result.error)throw new Error('provider_rejected');
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'sent',providerMessageId:result.data?.id,sentAt:new Date()}});
    results.push({managerUserId,status:'sent'});
@@ -231,7 +233,7 @@ export function couldBeManagerDeliveryWindow(now=new Date()) {
 export async function runScheduledManagerDigests(now=new Date()) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true')return {enabled:false};
  if(!couldBeManagerDeliveryWindow(now)&&!couldBeManagerDeliveryWindow(new Date(+now-1800000)))return {results:[]};
- const orgs=await Organization.find(ACTIVE_ORG_FILTER).select('_id settings.timezone settings.rollingWorkPatternBriefEnabled').lean();
+ const orgs=await Organization.find(ACTIVE_ORG_FILTER).select(accessFields+' settings.timezone settings.rollingWorkPatternBriefEnabled').lean();
  const results=[];
  for(const org of orgs){
   if(isManagerDeliveryWindow(now,org.settings?.timezone||'UTC',org.settings?.rollingWorkPatternBriefEnabled))

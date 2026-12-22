@@ -175,6 +175,7 @@ function getConfidenceRank(confidence) {
 }
 
 function shouldSuppressSignal(signal) {
+  if(signal.sourceSignalId && (signal.evidenceVersion!==2 || !(+signal.lastUpdated>=Date.now()-2*86400000)))return true;
   return getConfidenceRank(signal.confidence) < getConfidenceRank('Medium');
 }
 

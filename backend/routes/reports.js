@@ -486,7 +486,8 @@ router.post('/trigger-weekly-email', async (req, res) => {
     if (orgId) {
       // Single org mode — direct send, no dedup
       console.log(`[trigger-weekly-email] Sending intelligence brief for org ${orgId}`);
-      await sendWeeklyBrief(orgId);
+      const delivery=await sendWeeklyBrief(orgId);
+      if(delivery?.skipped)return res.json(delivery);
       return res.json({ message: 'Weekly intelligence brief sent', orgId });
     }
 

@@ -745,19 +745,19 @@ export async function generateWeeklyBrief(orgId) {
       orgId: org._id,
       date: { $gte: sixWeekStart, $lt: thisWeekStart },
     }).lean(),
-    Signal.find({ orgId: org._id, firstDetected: { $gte: thisWeekStart, $lt: reportEnd } })
+    Signal.find({ orgId: org._id, evidenceVersion:2, confidence:{$in:['Medium','High']}, firstDetected: { $gte: thisWeekStart, $lt: reportEnd } })
       .populate('teamId', 'name')
       .lean(),
-    Signal.find({ orgId: org._id, firstDetected: { $gte: lastWeekStart, $lt: thisWeekStart } })
+    Signal.find({ orgId: org._id, evidenceVersion:2, confidence:{$in:['Medium','High']}, firstDetected: { $gte: lastWeekStart, $lt: thisWeekStart } })
       .populate('teamId', 'name')
       .lean(),
     CategoryKingSignal.find({
-      orgId: org._id,
-      detectedAt: { $gte: thisWeekStart, $lt: reportEnd },
+      orgId: org._id, evidenceVersion:2, status:'active',
+      'dateRange.end': { $gte: thisWeekStart, $lt: reportEnd },
     }).lean(),
     CategoryKingSignal.find({
-      orgId: org._id,
-      detectedAt: { $gte: lastWeekStart, $lt: thisWeekStart },
+      orgId: org._id, evidenceVersion:2, status:'active',
+      'dateRange.end': { $gte: lastWeekStart, $lt: thisWeekStart },
     }).lean(),
     WeekContext.find({
       orgId: org._id,
@@ -812,18 +812,9 @@ export async function generateWeeklyBrief(orgId) {
   // ─── BDI data ───
   const teamBDIData = [];
   for (const team of teams) {
-    const latestBDI = await BehavioralDriftIndex.findOne({ team: team._id })
-      .sort({ calculatedAt: -1 })
-      .populate('recommendedPlaybooks')
-      .limit(1)
-      .lean();
-    const prevBDI = await BehavioralDriftIndex.findOne({
-      team: team._id,
-      calculatedAt: { $lt: thisWeekStart },
-    })
-      .sort({ calculatedAt: -1 })
-      .limit(1)
-      .lean();
+    const [latestBDI,prevBDI]=await BehavioralDriftIndex.find({
+      orgId:org._id,teamId:team._id,evidenceVersion:2,periodEnd:{$lte:reportEnd},
+    }).sort({periodStart:-1}).limit(2).lean();
     if (latestBDI) teamBDIData.push({ teamName: team.name, bdi: latestBDI, prevBDI });
   }
 
@@ -3646,11 +3637,14 @@ export async function generateWeeklyBrief(orgId) {
 
 // Public-facing email and authenticated preview use the same saved metrics and
 // timeline data. Keep the underlying detailed generator for audits/dashboard.
+import {accountAccess,hasMeasurements} from './organisationAccess.js';
 export async function generateClientWeeklyEmail(orgId, { withAssets = false, issueDate = new Date() } = {}) {
   const pilot = await rollingBriefOrg(orgId);
   if (pilot) {
     const report = withAssets ? await saveRollingBrief(pilot, issueDate) : await getLatestRollingBrief(pilot);
-    const email = renderWorkPatternBrief28Email(publishable(report,reportingMinimum(pilot.settings?.minTeamSize)), {
+    const visible = publishable(report,reportingMinimum(pilot.settings?.minTeamSize));
+    if (withAssets && !hasMeasurements(visible,true)) return {skipped:true,reason:'no_current_measurements'};
+    const email = renderWorkPatternBrief28Email(visible, {
       embedded:withAssets,
       appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai',
     });
@@ -3664,6 +3658,7 @@ export async function generateClientWeeklyEmail(orgId, { withAssets = false, iss
   ]);
   if (!snapshot) throw new Error('Weekly snapshot was not persisted');
   const options = { appUrl: process.env.FRONTEND_URL || 'https://www.signaltrue.ai' };
+  if (withAssets && !hasMeasurements(snapshot.payload || snapshot,false)) return {skipped:true,reason:'no_current_measurements'};
   const result=withAssets?renderVisualWeeklyEmailPackage(snapshot,trends,options):{html:renderVisualWeeklyEmail(snapshot,trends,options)};
   result.html=await supplement(result.html,orgId,'hr',snapshot.locale,snapshot.timezone||'UTC',null,issueDate);
   return withAssets?result:result.html;
@@ -3673,6 +3668,8 @@ export async function sendWeeklyBrief(orgId) {
   const org = await Organization.findById(orgId);
   if (!org) throw new Error(`Organization ${orgId} not found`);
 
+  const access = accountAccess(org);
+  if (!access.canAccessFeatures) return {skipped:true, reason:access.state};
   const issueDate = new Date();
   const { periodStart,periodEnd } = completedReportingWeek(issueDate, org.settings?.timezone || 'UTC');
   const dispatchId = 'weekly:' + String(org._id) + ':' + periodStart.toISOString();
@@ -3697,12 +3694,14 @@ export async function sendWeeklyBrief(orgId) {
   const recipients = await currentReportRecipients(orgId);
 
   if (!recipients.length) {
-    throw new Error('No active authorised HR/admin recipient for org ' + org.name + '; delivery blocked.');
+    return {skipped:true, reason:'no_authorised_recipient'};
   }
 
-  const { html, attachments, reportId } = await generateClientWeeklyEmail(orgId, {
+  const prepared = await generateClientWeeklyEmail(orgId, {
     withAssets: true, issueDate:periodEnd,
   });
+  if (prepared.skipped) return prepared;
+  const {html,attachments,reportId} = prepared;
   const envelope = buildWeeklyBriefEnvelope({ recipients, subject, html });
   try {
     // The _id unique constraint prevents parallel and repeated sends.

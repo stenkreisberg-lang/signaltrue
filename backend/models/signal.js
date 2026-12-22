@@ -6,6 +6,8 @@ import mongoose from 'mongoose';
  */
 const signalSchema = new mongoose.Schema(
   {
+    sourceSignalId:mongoose.Schema.Types.ObjectId,
+    evidenceVersion:Number,
     orgId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',

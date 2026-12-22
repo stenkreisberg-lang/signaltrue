@@ -8,6 +8,8 @@ import baselineService from './baselineDeviationService.js';
 import patternService from './patternDetectionService.js';
 import { tenantTimezone, weeklyPeriods } from './workingScheduleService.js';
 
+import {eligibleIds} from '../organisationAccess.js';
+import {TEHNOPOL_CANONICAL_ORG_ID} from '../tehnopolCanonicalRepair.js';
 const LEASE_MS = 30 * 60 * 1000;
 const MAX_TEAMS_PER_TENANT = 100;
 
@@ -17,7 +19,11 @@ export function automaticInsightsEnabled() {
 
 export function pilotOrganizationFilter() {
   const slug = process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_SLUG?.trim();
-  return slug ? { slug } : {};
+  const id = process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ORG_ID?.trim();
+  if (id) return {_id:id};
+  if (slug==='tehnopol') return {_id:TEHNOPOL_CANONICAL_ORG_ID};
+  if (!slug) throw new Error('An explicit approved reporting scope is required');
+  return {slug};
 }
 
 function completedPeriod(now, timezone) {
@@ -51,7 +57,7 @@ async function claimRun(tenantId, period) {
       tenantId,
       periodStart: period.periodStart,
       $or: [
-        { status: { $in: ['COMPLETED', 'PARTIAL', 'FAILED'] } },
+        { status: 'PARTIAL' },
         { status: 'RUNNING', leaseExpiresAt: { $lte: now } },
         { status: 'FAILED' },
         { status: { $exists: false } },
@@ -79,14 +85,17 @@ async function claimRun(tenantId, period) {
 export async function processCompletedWeek({ tenantId, period, now = new Date() }) {
   if (!automaticInsightsEnabled()) return { skipped: true, reason: 'feature_flag_off' };
 
-  const claim = await claimRun(tenantId, period);
+  const claim = await claimRun(tenantId, period).catch(error=>{
+    if(error.code===11000)return null;
+    throw error;
+  });
   if (!claim) return { skipped: true, reason: 'already_running_or_completed' };
 
   const started = Date.now();
   const teamResults = {};
   try {
     const sourceHealthy = await hasHealthyConnector(tenantId, period.periodEnd);
-    const teams = await Team.find({ orgId: tenantId, isActive: true })
+    const teams = await Team.find({ orgId: tenantId, isActive: true,analyticsEnabled:{$ne:false} })
       .select('_id')
       .limit(MAX_TEAMS_PER_TENANT)
       .lean();
@@ -112,7 +121,8 @@ export async function processCompletedWeek({ tenantId, period, now = new Date() 
     }
 
     const failed = Object.values(teamResults).filter((result) => result.status === 'FAILED').length;
-    const status = failed ? 'PARTIAL' : 'COMPLETED';
+    const measured=Object.values(teamResults).filter(row=>row.status==='COMPLETED').length;
+    const status = failed || !measured ? 'PARTIAL' : 'COMPLETED';
     await WorkPatternAnalysisRun.updateOne(
       { _id: claim.run._id, leaseId: claim.leaseId },
       { $set: { status, teamResults, completedAt: new Date(), durationMs: Date.now() - started, leaseExpiresAt: null } }
@@ -132,9 +142,11 @@ export async function runAutomaticWorkPatternAnalysis({ now = new Date() } = {})
   const organizations = await Organization.find({
     ...ACTIVE_ORG_FILTER,
     ...pilotOrganizationFilter(),
+    $and:[{_id:{$in:await eligibleIds()}}],
   })
     .select('_id slug')
     .lean();
+  if(organizations.length!==1) throw new Error('Pilot configuration must match exactly one eligible organisation');
   const results = [];
   for (const organization of organizations) {
     const timezone = await tenantTimezone(organization._id);

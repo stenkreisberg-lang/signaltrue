@@ -1,3 +1,7 @@
+import Organization from '../models/organizationModel.js';
+import Team from '../models/team.js';
+import {reportingMinimum} from '../utils/reportingMinimum.js';
+import {accessFields, accountAccess} from './organisationAccess.js';
 import CategoryKingSignal from '../models/categoryKingSignal.js';
 import IntegrationMetricsDaily from '../models/integrationMetricsDaily.js';
 import IntegrationConnection from '../models/integrationConnection.js';
@@ -708,28 +712,15 @@ export async function detectSignals(orgId, options = {}) {
 
   console.log(`Detecting signals for org ${orgId}`, teamId ? `team ${teamId}` : 'org-wide');
 
-  // Get latest metrics
-  const query = { orgId, date: { $lte: date } };
-  if (teamId) query.teamId = teamId;
-
-  const latestMetrics = await IntegrationMetricsDaily.findOne(query).sort({ date: -1 }).lean();
-
-  if (!latestMetrics) {
-    console.log('No metrics found for signal detection');
-    return [];
-  }
-
-  // Get historical metrics for trend detection
-  const historyStart = new Date(date);
-  historyStart.setDate(historyStart.getDate() - 14);
-
-  const historicalMetrics = await IntegrationMetricsDaily.find({
-    ...query,
-    date: { $gte: historyStart, $lte: date },
-  })
-    .sort({ date: 1 })
-    .lean();
-
+  const org=await Organization.findById(orgId).select(accessFields+' settings.minTeamSize').lean();
+  if(!accountAccess(org).canAccessFeatures)return [];
+  if(teamId && !await Team.exists({_id:teamId,orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}))return [];
+  const query={orgId,teamId:teamId||null,userId:null,
+    date:{$lte:date,$gte:new Date(+date-15*86400000)}};
+  const rows=await IntegrationMetricsDaily.find(query).select('+calendarCohort').sort({date:1}).lean();
+  const historicalMetrics=comparableHistory(rows,orgId,teamId,date,reportingMinimum(org.settings?.minTeamSize));
+  const latestMetrics=historicalMetrics.at(-1);
+  if(!latestMetrics || historicalMetrics.length<2)return [];
   // Get connected integrations for confidence calculation
   const connections = await IntegrationConnection.find({
     orgId,
@@ -761,8 +752,11 @@ export async function detectSignals(orgId, options = {}) {
 
   // Persist detected signals
   for (const signal of detectedSignals) {
-    await persistSignal(orgId, teamId, signal, date);
+    await persistSignal(orgId,teamId||null,signal,latestMetrics.date);
   }
+  await CategoryKingSignal.updateMany({orgId,teamId:teamId||null,status:'active',evidenceVersion:2,
+    signalType:{$nin:detectedSignals.map(s=>s.signalType)},'dateRange.end':{$lte:latestMetrics.date}},
+    {$set:{status:'resolved'}});
 
   console.log(`Detected ${detectedSignals.length} signals`);
   return detectedSignals;
@@ -771,7 +765,35 @@ export async function detectSignals(orgId, options = {}) {
 /**
  * Evaluate a single signal against metrics
  */
-function evaluateSignal(signalType, definition, latestMetrics, historicalMetrics, connections) {
+// Daily rows are UTC date labels. Never cross an attribution or measurement change.
+const calendarSources=['microsoft-outlook','meet','calendar','google-calendar'];
+const calendarMetrics=['adHocMeetingRate7d','backToBackMeetingBlocks','meetingFragmentationIndex','avgGapBetweenMeetingsMins'];
+export function comparableHistory(rows, orgId, teamId, now, minimum) {
+  const relevant=rows.filter(r=>String(r.orgId)===String(orgId) && String(r.teamId||'')===String(teamId||'') && !r.userId && r.date<=now)
+    .sort((a,b)=>a.date-b.date);
+  const last=relevant.at(-1);
+  if(!last?.calculationWindowVersion || !last.calendarCohort || now-last.date>2*86400000)return [];
+  const providers=r=>(r.sources||[]).filter(s=>calendarSources.includes(s)).sort().join('|');
+  const same=[];
+  for(let i=relevant.length-1;i>=0 && same.length<14;i--){
+    const r=relevant[i];
+    if(+r.date!==+last.date-same.length*86400000 || r.calculationWindowVersion!==last.calculationWindowVersion ||
+      r.calendarCohort!==last.calendarCohort || !(r.calendarContributors>=minimum) || !(r.eventsProcessed>0) ||
+      !providers(r) || providers(r)!==providers(last) || (i>0 && +relevant[i-1].date===+r.date))break;
+    same.unshift(r);
+  }
+  return same;
+}
+export function evaluateSignal(signalType, definition, latestMetrics, historicalMetrics, connections) {
+  // Only calendar metrics currently have measured provider, contributor and cohort proof.
+  // Default task/mail/composite values lack this evidence. Do not publish them.
+  const eligible=definition.triggers.every(t=>calendarMetrics.includes(t.metric) &&
+    historicalMetrics.every(row=>Number.isFinite(row[t.metric])));
+  if(!eligible || historicalMetrics.length<2)return {triggered:false};
+  const sources=(latestMetrics.sources||[]).filter(p=>calendarSources.includes(p) &&
+    connections.some(c=>c.integrationType===p && c.status==='connected'));
+  if(!sources.length || sources.length!==latestMetrics.sources.filter(p=>calendarSources.includes(p)).length)
+    return {triggered:false};
   const triggeredConditions = [];
   const metricDeltas = [];
 
@@ -801,7 +823,7 @@ function evaluateSignal(signalType, definition, latestMetrics, historicalMetrics
         delta: currentValue - (conditionResult.previousValue || 0),
         deltaPercent: conditionResult.previousValue
           ? ((currentValue - conditionResult.previousValue) / conditionResult.previousValue) * 100
-          : 0,
+          : null,
         direction:
           currentValue > (conditionResult.previousValue || 0)
             ? 'up'
@@ -824,10 +846,8 @@ function evaluateSignal(signalType, definition, latestMetrics, historicalMetrics
   const severity = calculateSeverity(triggeredConditions, latestMetrics, definition);
 
   // Calculate confidence based on data coverage
-  const confidence = calculateConfidence(connections, latestMetrics, definition);
-
-  // Determine sources that contributed
-  const sources = determineContributingSources(definition.triggers);
+  const confidence = Math.min(100, latestMetrics.confidence || 0);
+  if(confidence<40)return {triggered:false};
 
   // Build drivers
   const drivers = sources.map((source) => ({
@@ -837,7 +857,13 @@ function evaluateSignal(signalType, definition, latestMetrics, historicalMetrics
   }));
 
   // Check if sustained (14+ days)
-  const trendDays = calculateTrendDays(signalType, historicalMetrics);
+  let trendDays=0;
+  for(let i=historicalMetrics.length-1;i>=0;i--){
+    const row=historicalMetrics[i];
+    const matched=definition.triggers.filter(t=>evaluateCondition(t,row[t.metric],historicalMetrics.slice(0,i+1)).met);
+    if(matched.length<triggerThreshold)break;
+    trendDays++;
+  }
   const isSustained = trendDays >= 14;
 
   return {
@@ -924,123 +950,13 @@ function calculateSeverity(triggeredConditions, latestMetrics, definition) {
 /**
  * Calculate confidence score (0-100)
  */
-function calculateConfidence(connections, latestMetrics, definition) {
-  let confidence = 0;
-
-  // +25 for Jira/Asana connected with >70% coverage
-  const taskConnection = connections.find((c) => ['jira', 'asana'].includes(c.integrationType));
-  if (
-    taskConnection &&
-    taskConnection.coverage?.mappedUsers / taskConnection.coverage?.totalUsers >= 0.7
-  ) {
-    confidence += 25;
-  } else if (taskConnection) {
-    confidence += 15;
-  }
-
-  // +25 for Gmail connected with >70% coverage
-  const gmailConnection = connections.find((c) => c.integrationType === 'gmail');
-  if (
-    gmailConnection &&
-    gmailConnection.coverage?.mappedUsers / gmailConnection.coverage?.totalUsers >= 0.7
-  ) {
-    confidence += 25;
-  } else if (gmailConnection) {
-    confidence += 15;
-  }
-
-  // +25 for Calendar/Meet supports the signal
-  const meetConnection = connections.find((c) => c.integrationType === 'meet');
-  if (meetConnection) {
-    confidence += 25;
-  }
-
-  // +25 for trend persistence (would need historical signal tracking)
-  if (latestMetrics.baseline?.dataCoverage?.userMappingPercent >= 70) {
-    confidence += 15;
-  }
-
-  return Math.min(100, confidence);
-}
-
-/**
- * Determine which sources contributed to the signal
- */
-function determineContributingSources(triggers) {
-  const sources = new Set();
-
-  for (const trigger of triggers) {
-    const metric = trigger.metric;
-
-    if (
-      [
-        'wipOpenTasks',
-        'wipGrowth7d',
-        'avgTaskAgeDays',
-        'tasksCompleted7d',
-        'completionChange7d',
-        'tasksReopened7d',
-        'reopenRate7d',
-        'cycleTimeMedianDays',
-        'overdueTasksCount',
-        'assignmentChurn7d',
-      ].includes(metric)
-    ) {
-      sources.add('jira');
-      sources.add('asana');
-    }
-
-    if (
-      [
-        'afterHoursSentRatio',
-        'afterHoursDrift',
-        'replyLatencyDrift',
-        'emailSent7d',
-        'threadBloat7d',
-      ].includes(metric)
-    ) {
-      sources.add('gmail');
-    }
-
-    if (
-      [
-        'adHocMeetingRate7d',
-        'backToBackMeetingBlocks',
-        'meetingFragmentationIndex',
-        'avgGapBetweenMeetingsMins',
-      ].includes(metric)
-    ) {
-      sources.add('meet');
-    }
-
-    if (['editChurn7d', 'orphanPages30d', 'distinctPagesEditedPerDay'].includes(metric)) {
-      sources.add('notion');
-    }
-
-    if (['escalationRate7d', 'closeDateSlipRate7d', 'handoffSpike48h'].includes(metric)) {
-      sources.add('hubspot');
-      sources.add('pipedrive');
-    }
-
-    if (['unansweredPostRate7d', 'responseGapMedian', 'todosCompleted7d'].includes(metric)) {
-      sources.add('basecamp');
-    }
-
-    if (['cvir', 'rci', 'wap', 'pis'].includes(metric)) {
-      sources.add('jira');
-      sources.add('gmail');
-      sources.add('meet');
-    }
-  }
-
-  return [...sources];
-}
-
 function getSourceContribution(source, triggeredConditions) {
   const descriptions = {
     jira: 'Task completion and work-in-progress patterns',
     asana: 'Task completion and work-in-progress patterns',
     gmail: 'Email timing and response patterns',
+    'microsoft-outlook':'Outlook calendar scheduling patterns',
+    'google-calendar':'Google Calendar scheduling patterns',
     meet: 'Meeting frequency and fragmentation',
     notion: 'Documentation activity patterns',
     hubspot: 'Deal pipeline activity',
@@ -1076,31 +992,24 @@ function formatMetricLabel(metric) {
   return labels[metric] || metric;
 }
 
-function calculateTrendDays(signalType, historicalMetrics) {
-  // Count consecutive days where signal conditions would have triggered
-  // Simplified: just return number of historical data points
-  return historicalMetrics.length;
-}
-
-/**
- * Persist a detected signal to the database
- */
 async function persistSignal(orgId, teamId, signalData, date) {
   const existingSignal = await CategoryKingSignal.findOne({
     orgId,
     teamId,
     signalType: signalData.signalType,
-    status: 'active',
+    evidenceVersion:2, status: 'active',
   });
 
   const dateRange = {
     start: new Date(date),
     end: new Date(date),
   };
-  dateRange.start.setDate(dateRange.start.getDate() - 7);
+  dateRange.start=new Date(+date-(signalData.trendDays-1)*86400000);
 
   if (existingSignal) {
     // Update existing signal
+    if(existingSignal.dateRange.end>date)return;
+    existingSignal.sources=signalData.sources;
     existingSignal.severity = signalData.severity;
     existingSignal.confidence = signalData.confidence;
     existingSignal.whatChanged = signalData.whatChanged;
@@ -1114,6 +1023,7 @@ async function persistSignal(orgId, teamId, signalData, date) {
   } else {
     // Create new signal
     await CategoryKingSignal.create({
+      evidenceVersion:2,
       orgId,
       teamId,
       signalType: signalData.signalType,
@@ -1143,7 +1053,7 @@ async function persistSignal(orgId, teamId, signalData, date) {
 export async function getActiveSignals(orgId, options = {}) {
   const { teamId, limit = 10 } = options;
 
-  const query = { orgId, status: 'active' };
+  const query = { orgId, status: 'active',evidenceVersion:2,'dateRange.end':{$gte:new Date(Date.now()-2*86400000)} };
   if (teamId) query.teamId = teamId;
 
   return CategoryKingSignal.find(query).sort({ severity: -1, confidence: -1 }).limit(limit).lean();
