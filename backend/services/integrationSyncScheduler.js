@@ -52,7 +52,30 @@ let microsoftReconciliationInFlight = null;
  * Schedule all integration sync jobs
  * Call this from server.js startup
  */
+async function runPilotAnalysis() {
+  try {
+    const { runAutomaticWorkPatternAnalysis } = await import(
+      './controlReview/automaticWorkPatternAnalysisService.js'
+    );
+    const result = await runAutomaticWorkPatternAnalysis();
+    for (const run of result.results || []) {
+      const counts = {};
+      for (const team of Object.values(run.teams || {})) {
+        counts[team.status] = (counts[team.status] || 0) + 1;
+      }
+      console.info('[PilotAnalysis]', run.status || run.reason, JSON.stringify(counts));
+    }
+  } catch (error) {
+    console.error('Automatic work-pattern analysis failed:', error.message);
+  }
+}
+
 export function scheduleIntegrationJobs() {
+  // Recover the last closed week if Monday's pilot selection was missed. The
+  // unique tenant/week lease prevents reprocessing a completed period.
+  if (process.env.AUTOMATED_WORK_PATTERN_INSIGHTS_ENABLED === 'true') {
+    setTimeout(runPilotAnalysis, 70000).unref();
+  }
   setTimeout(refreshDirectories, 10000).unref();
   cron.schedule('47 * * * *', refreshDirectories);
   if (process.env.OUTLOOK_MAIL_METADATA_ORG_IDS) setTimeout(syncApprovedMail, 30000).unref();
@@ -107,17 +130,7 @@ export function scheduleIntegrationJobs() {
   cron.schedule('0 5 * * 1', async () => {
     console.log('⏰ Computing weekly metric rollups...');
     await runWeeklyRollups();
-    try {
-      const { runAutomaticWorkPatternAnalysis } = await import(
-        './controlReview/automaticWorkPatternAnalysisService.js'
-      );
-      const result = await runAutomaticWorkPatternAnalysis();
-      if (!result.skipped) {
-        console.log(`✅ Automatic work-pattern analysis: ${result.processed} tenant(s)`);
-      }
-    } catch (error) {
-      console.error('❌ Automatic work-pattern analysis failed:', error.message);
-    }
+    await runPilotAnalysis();
   });
 
   console.log('✅ Integration jobs scheduled');

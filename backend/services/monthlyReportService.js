@@ -1,3 +1,4 @@
+import { issuedOutcomes } from './weeklyActionOutcomes.js';
 import { supplement } from './v5/report.js';
 import {readScopeActivity} from './workPatternBrief28.js';
 import {rollingReportingWeeks} from '../utils/reportingPeriods.js';
@@ -171,6 +172,7 @@ export async function generateMonthlyReportForOrg(orgId) {
     const latestOutcomes = reviews.map(action => [action.outcome28, action.outcome14].find(review =>
       review?.measuredAt >= periodStart && review.measuredAt <= periodEnd));
     const actionOutcomes = {
+      weekly: await issuedOutcomes(orgId, periodStart, periodEnd, minimumTeamSize, representedTeams),
       managerReviewed: latestOutcomes.length,
       managerImproved: latestOutcomes.filter(review => review?.status === 'improved').length,
       managerInsufficient: latestOutcomes.filter(review => review?.status === 'insufficient_evidence').length,
@@ -799,6 +801,19 @@ export function generateMonthlyEmailHTML({ org, report }) {
   const readiness = report.dataReadiness || {};
   const health = report.orgHealth || {};
   const outcomes = report.actionOutcomes || {};
+  const weeklyRows = ['organisation','teams'].map(scope => {
+    const row = outcomes.weekly?.[scope];
+    if (!row || !(row.reviewed + row.skipped + row.unconfirmed)) return '';
+    const title = scope === 'teams' ? t('Team recommendations','Tiimide nädalasoovitused') :
+      t('Organisation recommendations','Kogu organisatsiooni nädalasoovitused');
+    return '<p><strong>' + title + '</strong><br>' + [
+      [t('Started','Alustatud'),row.reviewed],
+      [t('Skipped','Vahele jäetud'),row.skipped],
+      [t('Unconfirmed','Kinnitamata'),row.unconfirmed],
+      [t('Comparable results for started actions','Alustatud tegevuste võrreldavad tulemused'),row.measured],
+      [t('Target met','Eesmärk täidetud'),row.met],
+    ].map(([label,count])=>label + ' ' + value(count)).join(' · ') + '</p>';
+  }).join('');
   const rawUrl = process.env.FRONTEND_URL || 'https://www.signaltrue.ai';
   const appUrl = escapeHtml(rawUrl.replace(/\/$/, ''));
   const title = monthlyTitle(org, report);
@@ -854,6 +869,7 @@ ${[
 ${(health.outlookMail||[]).filter(m=>mailLabels[m.key]).map(m=>stat(mailLabels[m.key][language==='et'?0:1]+t(' (28 complete days)',' (28 täispäeva)'),value(m.current,m.unit==='%'?'%':m.unit==='min'?' min':''))).join('')}</table>
 <p style="color:#52646a;font-size:13px">${t('Weeks represented','Esindatud nädalaid')} · ${t('Calendar','Kalender')} ${value(readiness.calendarWeeks)} · ${t('Messaging','Sõnumid')} ${value(readiness.messagingWeeks)}. ${t('Messaging share uses all observed messages in eligible weeks.','Sõnumite osakaal põhineb kõigil piisava katvusega nädalatel mõõdetud sõnumitel.')}</p>
 <h2 style="font-size:18px">${t("Did last month's actions work?",'Mis muutus pärast juhtimisotsuseid?')}</h2>
+${weeklyRows}
 ${Number.isFinite(outcomes.managerReviewed) ? '<p>' + t('Manager actions reviewed','Järelkontrollitud juhtimistegevusi') + ': ' + value(outcomes.managerReviewed) + ' · ' + t('Improved','Soovitud suunas muutunud') + ': ' + value(outcomes.managerImproved) + ' · ' + t('Insufficient evidence','Andmeid ei piisa') + ': ' + value(outcomes.managerInsufficient) + '</p>' : ''}
 ${measured.length ? '<ul>'+measured.map(item=>`<li><strong>${escapeHtml(item.title)}</strong> ${escapeHtml(value(item.percentChange,'%'))}</li>`).join('')+'</ul>' : '<p>'+t('No additional intervention has a recorded before-and-after result for this period.','Teiste tegevuste kohta pole selle perioodi enne-pärast tulemust salvestatud.')+'</p>'}
 <p>${t('Other changes may also explain an observed result.','Mõõdetud muutusel võib olla ka teisi põhjuseid.')}</p>

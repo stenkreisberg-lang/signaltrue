@@ -581,6 +581,7 @@ export async function buildAssignedWeeklyReport({
   now,
   locale,
   prior,
+  priorStatus,
 }) {
   const org = await rollingBriefOrg(orgId);
   if (!org || !teamId || !managerUserId) return null;
@@ -627,7 +628,7 @@ export async function buildAssignedWeeklyReport({
   const decision = clientWorkPatternGroup(group, locale).decision;
   if (decision.metricKey) group.plan = { key: decision.metricKey, action: decision.action };
   if (prior && +new Date(prior.periodEnd) === +weeks.at(-1).start)
-    group.followUp = followUp({ payload: prior }, group, minimum, locale);
+    group.followUp = followUp({ payload: prior,actionStatus:priorStatus }, group, minimum, locale);
   return {
     timezone,
     locale,

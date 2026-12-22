@@ -107,11 +107,16 @@ export async function processCompletedWeek({ tenantId, period, now = new Date() 
         continue;
       }
       try {
-        await metricsService.persistTeamMetrics({
+        const rows = await metricsService.persistTeamMetrics({
           tenantId,
           teamId: team._id,
           periods: [period],
         });
+        if (!rows.some(row => !row.suppressed && Number.isFinite(row.value) &&
+          ['ACCEPTABLE','GOOD'].includes(row.dataQuality))) {
+          teamResults[key] = { status: 'SKIPPED_QUALITY', reason: 'No eligible measurement for this week.' };
+          continue;
+        }
         await baselineService.observeTeamPeriod({ tenantId, teamId: team._id, periodStart: period.periodStart });
         const finding = await patternService.evaluateTeamPeriod({ tenantId, teamId: team._id, periodStart: period.periodStart });
         teamResults[key] = { status: 'COMPLETED', findingId: finding?._id || null };

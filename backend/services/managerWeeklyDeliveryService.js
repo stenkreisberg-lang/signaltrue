@@ -113,7 +113,9 @@ export function projectCurrentManagerDigest({record,user,assignments,teams,now=n
      validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
        orgId:user.orgId,teamId:scope.teamId,now}));
  };
- const teamReports=snapshot.teams.filter(valid).map(({teamName,findings,figures,weekly})=>({
+ const teamReports=snapshot.teams.map((scope,index)=>({...scope,index})).filter(valid).map(({teamName,findings,figures,weekly,index})=>({
+   ...(isAssignedReport(weekly) && weekly.groups[0].plan && managerReportWeek(now,weekly.timezone)===record.weekKey ?
+     {decisionIndex:index,decisionStatus:record.decisions?.[String(index)]?.status||'unconfirmed'}:{}),
    ...(isAssignedReport(weekly)?{weeklyHtml:renderWorkPatternBrief28Email(weekly,{teamName,embedded:false,hideLink:true}).html}:{}),
    teamName,findings:findings.map(({label,unit,baseline,current,question})=>({label,unit,baseline,current,question})),
    figures:figures.map(({label,unit,value})=>({label,unit,value})),
@@ -127,7 +129,7 @@ export async function readManagerDigest({user,weekKey}){
  const [record,org]=await Promise.all([
    ManagerReportDelivery.findOne({orgId:user.orgId,managerUserId:user._id,weekKey,
      status:{$in:['sent','delivered']},digestSnapshot:{$exists:true}})
-     .select('orgId managerUserId weekKey status sentAt digestSnapshot').sort({sentAt:-1}).lean(),
+     .select('orgId managerUserId weekKey status sentAt digestSnapshot decisions').sort({sentAt:-1}).lean(),
    Organization.findOne({_id:user.orgId,...ACTIVE_ORG_FILTER}).select('settings.minTeamSize').lean(),
  ]);
  if(!record?.digestSnapshot||!org||!(record.digestSnapshot.protectedMinimum>=reportingMinimum(org.settings?.minTeamSize)))return null;
@@ -158,16 +160,18 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   const previous=rolling ? await ManagerReportDelivery.findOne({
    orgId,managerUserId,weekKey:managerReportWeek(new Date(+now-7*86400000),config.timezone),
    status:{$in:['sent','delivered']},
-  }).select('digestSnapshot sentAt').lean() : null;
+  }).select('digestSnapshot sentAt decisions').lean() : null;
   const eligible=[],acceptedIds=[],missingIds=[],missingScopes=[];
   for(const scope of scopes){
    const team=await Team.findOne({_id:scope.teamId,orgId,isActive:{$ne:false}}).select('_id orgId name isActive metadata analyticsEnabled structure').lean();
    if(!validateTeamPermission({user,assignment:scope,team,orgId,teamId:scope.teamId,now}))continue;
    let prepared;
    if(rolling){
-    const prior=previous?.digestSnapshot?.teams.find(t=>id(t.assignmentId)===id(scope._id) &&
-      id(t.teamId)===id(team._id) && +previous.sentAt>=+scope.acceptedAt)?.weekly;
-    const weekly=await buildAssignedWeeklyReport({orgId,teamId:team._id,managerUserId,now,locale:config.locale,prior});
+    const index=previous?.digestSnapshot?.teams.findIndex(t=>id(t.assignmentId)===id(scope._id) &&
+      id(t.teamId)===id(team._id) && +previous.sentAt>=+scope.acceptedAt);
+    const prior=index>=0 ? previous.digestSnapshot.teams[index].weekly : null;
+    const priorStatus=index>=0 ? previous.decisions?.[String(index)]?.status : null;
+    const weekly=await buildAssignedWeeklyReport({orgId,teamId:team._id,managerUserId,now,locale:config.locale,prior,priorStatus});
     if(weekly)prepared={assignmentId:scope._id,teamId:team._id,teamName:team.name,findings:[],figures:[],weekly};
    }else{
    const data=await getScopedTeamMeasurements({orgId,team,minimum:config.minimum,locale:config.locale,now});

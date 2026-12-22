@@ -1,3 +1,5 @@
+import { weeklySummary } from '../services/weeklyActionOutcomes.js';
+import { followUp } from '../services/weeklyComparison.js';
 import { test, expect, jest, afterEach } from '@jest/globals';
 import Stripe from 'stripe';
 import { accountAccess, hasMeasurements } from '../services/organisationAccess.js';
@@ -245,4 +247,39 @@ test('subscription replay and customer-scoped reconciliation', async () => {
   );
   expect(state.subscriptionPlanId).toBeNull();
   expect(await reconcileStripe(event, stripe, orgs, analytics)).toBe('older_event');
+});
+
+test('manager responses require comparable observations to count as results', () => {
+  const metric = {
+    key: 'meeting_hours',
+    unit: 'h',
+    basisKey: 'a',
+    contributors: 3,
+    sources: ['calendar'],
+    current: 7,
+  };
+  const group = {
+    key: 'team',
+    protectedMinimum: 2,
+    metrics: [metric],
+    plan: { key: metric.key, action: 'Shorten one meeting' },
+  };
+  const now = {
+    ...group,
+    metrics: [{ ...metric, status: 'comparable', previousBasisKey: 'a', previous: 7, current: 6 }],
+  };
+  const run = (actionStatus, current = now) =>
+    followUp({ actionStatus, payload: { locale: 'et', groups: [group] } }, current, 2, 'et');
+  const mismatch = run('started', {
+    ...now,
+    metrics: [{ ...now.metrics[0], previousBasisKey: 'b' }],
+  });
+  expect(mismatch.goalMet).toBeUndefined();
+  expect(weeklySummary([run('started'), mismatch, run('skipped'), run(undefined)])).toEqual({
+    reviewed: 2,
+    measured: 1,
+    met: 1,
+    skipped: 1,
+    unconfirmed: 1,
+  });
 });

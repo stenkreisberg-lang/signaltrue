@@ -327,6 +327,26 @@ router.patch('/admin/assignments/:assignmentId/permissions',requireAdmin,async(r
     teamId:assignment.teamId,assignmentId:assignment._id,action:'manager_permission_changed'});
   noStore(res).json({exportEnabled:assignment.exportEnabled,weeklyEmailEnabled:assignment.weeklyEmailEnabled});
 });
+router.post('/me/digests/:week/decision',async(req,res,next)=>{
+  noStore(res);
+  const {status,index}=req.body||{};
+  const weekKey=req.params.week;
+  if(req.user.impersonatedBy)return res.sendStatus(403);
+  if(!managerDigestWeekRange(weekKey)||!['started','skipped'].includes(status)||!Number.isSafeInteger(index)||index<0)
+    return res.sendStatus(400);
+  try{
+    const user=await loadOrgUser(req);
+    if(!user||id(req.user.orgId)!==id(user.orgId))return res.sendStatus(403);
+    const report=await readManagerDigest({user,weekKey});
+    if(!report?.teams.some(t=>t.decisionIndex===index))return res.sendStatus(404);
+    const updated=await ManagerReportDelivery.updateOne({orgId:user.orgId,managerUserId:user._id,weekKey,
+      templateVersion:'manager-intelligence-v1',status:{$in:['sent','delivered']},
+      ['digestSnapshot.teams.'+index+'.weekly.groups.0.plan.key']:{$exists:true}},
+      {$set:{['decisions.'+index]:{status,recordedAt:new Date()}}},{runValidators:true});
+    if(!updated.matchedCount)return res.sendStatus(404);
+    return res.json({status,index});
+  }catch(error){return next(error);}
+});
 router.get('/me/digests/:week', async(req,res,next)=>{
   noStore(res);
   if(!managerDigestWeekRange(req.params.week))
