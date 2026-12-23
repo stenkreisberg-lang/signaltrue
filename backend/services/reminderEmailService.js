@@ -330,7 +330,7 @@ export function reminderReceipt(result) {
   return {success:true,emailId};
 }
 
-export async function sendReminderEmail({ to, subject, html, tags = [] }) {
+export async function sendReminderEmail({ to, subject, html, tags = [], orgId }) {
   const resend = getResendClient();
 
   if (!resend) {
@@ -344,7 +344,9 @@ export async function sendReminderEmail({ to, subject, html, tags = [] }) {
       to,
       subject,
       html,
-      tags: [{ name: 'category', value: 'reminder' }, ...tags],
+      tags: [{ name: 'category', value: 'reminder' }, ...tags,
+        ...(/^[a-f0-9]{24}$/i.test(String(orgId)) ? [{name:'org_id',value:String(orgId)}] : []),
+      ],
     });
 
     return reminderReceipt(result);
@@ -381,6 +383,7 @@ export async function sendNewUserReminder(user) {
 
   return sendReminderEmail({
     to: user.email,
+    orgId: user.orgId?._id || user.orgId,
     subject: "You're almost there — finish connecting tools to see real signals",
     html,
     tags: [{ name: 'type', value: 'new-user-reminder' }],
@@ -390,7 +393,7 @@ export async function sendNewUserReminder(user) {
 /**
  * Send IT admin invitation reminder (Trigger 2)
  */
-export async function sendITAdminReminder(itAdminEmail, itAdminName, hrAdminName, setupUrl) {
+export async function sendITAdminReminder(itAdminEmail, itAdminName, hrAdminName, setupUrl, orgId) {
   // Format IT admin name properly
   const formattedName = itAdminName
     ? itAdminName.charAt(0).toUpperCase() + itAdminName.slice(1).toLowerCase()
@@ -403,6 +406,7 @@ export async function sendITAdminReminder(itAdminEmail, itAdminName, hrAdminName
 
   return sendReminderEmail({
     to: itAdminEmail,
+    orgId,
     subject: 'IT action needed — complete the integration setup',
     html,
     tags: [{ name: 'type', value: 'it-admin-reminder' }],
@@ -420,6 +424,7 @@ export async function sendUserFollowUpReminder(user, hoursElapsed = 24) {
 
   return sendReminderEmail({
     to: user.email,
+    orgId: user.orgId?._id || user.orgId,
     subject: `${hoursElapsed} hours in — your SignalTrue dashboard is still empty`,
     html,
     tags: [{ name: 'type', value: 'user-followup-reminder' }],
@@ -429,11 +434,12 @@ export async function sendUserFollowUpReminder(user, hoursElapsed = 24) {
 /**
  * Send urgent IT admin follow-up (48h)
  */
-export async function sendITAdminUrgentReminder(itAdminEmail, itAdminName, hrAdminName, setupUrl) {
+export async function sendITAdminUrgentReminder(itAdminEmail, itAdminName, hrAdminName, setupUrl, orgId) {
   const html = generateITAdminUrgentReminderEmail(itAdminName, hrAdminName, setupUrl);
 
   return sendReminderEmail({
     to: itAdminEmail,
+    orgId,
     subject: 'Urgent: Teams waiting for SignalTrue data — complete setup',
     html,
     tags: [{ name: 'type', value: 'it-admin-urgent-reminder' }],
@@ -660,6 +666,7 @@ export async function sendUserWeek2Reminder(user) {
 
   return sendReminderEmail({
     to: user.email,
+    orgId: user.orgId?._id || user.orgId,
     subject: 'Still no signals detected',
     html,
     tags: [{ name: 'type', value: 'user-week2-reminder' }],
@@ -677,6 +684,7 @@ export async function sendUserWeek3Reminder(user) {
 
   return sendReminderEmail({
     to: user.email,
+    orgId: user.orgId?._id || user.orgId,
     subject: 'Your continuous work-condition evidence is still inactive',
     html,
     tags: [{ name: 'type', value: 'user-week3-reminder' }],
@@ -694,7 +702,7 @@ function formatNameProperly(name) {
 /**
  * Send Week 2 reminder to IT admin (7 days)
  */
-export async function sendITAdminWeek2Reminder(itAdminEmail, itAdminName, hrAdminName, setupUrl) {
+export async function sendITAdminWeek2Reminder(itAdminEmail, itAdminName, hrAdminName, setupUrl, orgId) {
   const formattedITName = formatNameProperly(itAdminName);
   const formattedHRName = formatNameProperly(hrAdminName);
 
@@ -702,6 +710,7 @@ export async function sendITAdminWeek2Reminder(itAdminEmail, itAdminName, hrAdmi
 
   return sendReminderEmail({
     to: itAdminEmail,
+    orgId,
     subject: 'Integration setup still pending',
     html,
     tags: [{ name: 'type', value: 'it-admin-week2-reminder' }],
@@ -711,7 +720,7 @@ export async function sendITAdminWeek2Reminder(itAdminEmail, itAdminName, hrAdmi
 /**
  * Send Week 3 reminder to IT admin (14 days, final escalation)
  */
-export async function sendITAdminWeek3Reminder(itAdminEmail, itAdminName, hrAdminName, setupUrl) {
+export async function sendITAdminWeek3Reminder(itAdminEmail, itAdminName, hrAdminName, setupUrl, orgId) {
   const formattedITName = formatNameProperly(itAdminName);
   const formattedHRName = formatNameProperly(hrAdminName);
 
@@ -719,6 +728,7 @@ export async function sendITAdminWeek3Reminder(itAdminEmail, itAdminName, hrAdmi
 
   return sendReminderEmail({
     to: itAdminEmail,
+    orgId,
     subject: 'SignalTrue is not active in your organization',
     html,
     tags: [{ name: 'type', value: 'it-admin-week3-reminder' }],

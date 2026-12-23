@@ -1,3 +1,5 @@
+import ManagerInvitation from '../models/managerInvitation.js';
+import ReminderEmail from '../models/reminderEmail.js';
 import WeeklyBriefDispatch from '../models/weeklyBriefDispatch.js';
 import ManagerReportDelivery from '../models/managerReportDelivery.js';
 /**
@@ -112,16 +114,32 @@ router.post('/resend', async (req, res) => {
       providerMessageId && !dispatch
         ? await ManagerReportDelivery.findOne({ providerMessageId }).select('_id orgId').lean()
         : null;
+    // Tags cover the race where the provider delivers before the send
+    // returns. Prefer the persisted receipt to tags when one exists.
+    const unlinked = providerMessageId && !dispatch && !manager;
+    const invitation = unlinked
+      ? await ManagerInvitation.findOne({ providerMessageId }).select('_id orgId').lean()
+      : null;
+    const reminder =
+      unlinked && !invitation && !tags.org_id && (!tags.email_type || tags.category === 'reminder')
+        ? await ReminderEmail.findOne({ emailId: providerMessageId })
+            .select('orgId reminderType')
+            .lean()
+        : null;
     const emailType = dispatch
       ? String(dispatch._id).startsWith('monthly:')
         ? 'monthly-report'
         : 'weekly-brief'
       : manager
         ? 'manager-weekly-digest'
-        : tags.email_type || null;
+        : invitation
+          ? 'manager-invitation'
+          : tags.email_type || reminder?.reminderType || tags.type || null;
     const orgId =
       dispatch?.orgId ||
       manager?.orgId ||
+      invitation?.orgId ||
+      reminder?.orgId ||
       (/^[a-f0-9]{24}$/i.test(tags.org_id) ? tags.org_id : null);
     await EmailEvent.updateOne(
       { providerEventId },
@@ -137,6 +155,29 @@ router.post('/resend', async (req, res) => {
       },
       { upsert: true, runValidators: true }
     );
+    const inviteId = invitation?._id || tags.invitation_id;
+    if (
+      emailType === 'manager-invitation' &&
+      event === 'delivered' &&
+      orgId &&
+      providerMessageId &&
+      /^[a-f0-9]{24}$/i.test(String(inviteId))
+    ) {
+      await ManagerInvitation.updateOne(
+        {
+          _id: inviteId,
+          orgId,
+          deliveredAt: null,
+          $or: [{ providerMessageId }, { providerMessageId: null }],
+        },
+        {
+          $set: {
+            providerMessageId,
+            deliveredAt: payload.created_at ? new Date(payload.created_at) : new Date(),
+          },
+        }
+      );
+    }
     if (manager && ['delivered', 'bounced'].includes(event)) {
       await ManagerReportDelivery.updateOne(
         {

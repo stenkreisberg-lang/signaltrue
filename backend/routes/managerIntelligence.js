@@ -78,7 +78,7 @@ async function requireAdmin(req,res,next) {
     req.managerAdmin=user; next();
   } catch(e){next(e)}
 }
-async function sendInvite(email, teamName, token, locale) {
+async function sendInvite(email, teamName, token, locale, orgId, inviteId) {
   if(!process.env.RESEND_API_KEY) throw new Error('Invitation email transport is not configured');
   const url=(process.env.FRONTEND_URL || 'https://www.signaltrue.ai').replace(/\/$/,'') +
     '/app/manager/invite#token='+encodeURIComponent(token)+'&lang='+locale;
@@ -86,9 +86,10 @@ async function sendInvite(email, teamName, token, locale) {
   const resend=new Resend(process.env.RESEND_API_KEY);
   const response=await resend.emails.send({
     from:'SignalTrue <brief@signaltrue.ai>',to:email,subject:message.subject, html:message.html,
-    tags:[{name:'email_type',value:'manager-invitation'}]
+    tags:[{name:'email_type',value:'manager-invitation'},
+      {name:'org_id',value:String(orgId)},{name:'invitation_id',value:String(inviteId)}]
   });
-  if(response.error) throw new Error('Invitation email provider rejected the request');
+  if(response.error||!response.data?.id) throw new Error('Invitation email provider did not acknowledge the request');
   return response.data?.id;
 }
 router.get('/admin/directory',requireAdmin,async(req,res)=>{
@@ -156,13 +157,14 @@ router.post('/admin/assignments/:assignmentId/invite',requireAdmin,async(req,res
   const invite=await ManagerInvitation.create({orgId,assignmentId:assignment._id,
     recipientUserId:user._id,recipientEmailHash:hashInvitedEmail(user.email),
     tokenHash,expiresAt:expires});
+  let providerMessageId;
   try {
-    await sendInvite(user.email,team.name,token,policy.locale);
+    providerMessageId=await sendInvite(user.email,team.name,token,policy.locale,orgId,invite._id);
   } catch(e) {
     await ManagerInvitation.deleteOne({_id:invite._id});
     return noStore(res).status(503).json({message:'Invitation could not be sent. Verify mail transport.'});
   }
-  await ManagerInvitation.updateOne({_id:invite._id},{$set:{deliveredAt:new Date()}});
+  await ManagerInvitation.updateOne({_id:invite._id,orgId},{$set:{providerMessageId,providerAcceptedAt:new Date()}});
   assignment.status='invited';assignment.invitedAt=new Date();assignment.lastInviteSentAt=new Date();assignment.expiresAt=expires;
   await assignment.save();
   await managerAudit({orgId,actorUserId:req.managerAdmin._id,managerUserId:user._id,

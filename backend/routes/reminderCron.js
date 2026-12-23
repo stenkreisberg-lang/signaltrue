@@ -205,19 +205,19 @@ router.post('/check-followups', verifyCronSecret, async (req, res) => {
           // Week 3 - Final escalation
           reminderType = 'it-admin-week3';
           sendFunction = () =>
-            sendITAdminWeek3Reminder(invite.email, itAdminName, invite.inviterName, setupUrl);
+            sendITAdminWeek3Reminder(invite.email, itAdminName, invite.inviterName, setupUrl, invite.orgId);
           subject = 'SignalTrue is not active in your organization';
         } else if (daysSinceInvite >= 7) {
           // Week 2
           reminderType = 'it-admin-week2';
           sendFunction = () =>
-            sendITAdminWeek2Reminder(invite.email, itAdminName, invite.inviterName, setupUrl);
+            sendITAdminWeek2Reminder(invite.email, itAdminName, invite.inviterName, setupUrl, invite.orgId);
           subject = 'Integration setup still pending';
         } else if (daysSinceInvite >= 2) {
           // 48h urgent
           reminderType = 'it-admin-followup-48h';
           sendFunction = () =>
-            sendITAdminUrgentReminder(invite.email, itAdminName, invite.inviterName, setupUrl);
+            sendITAdminUrgentReminder(invite.email, itAdminName, invite.inviterName, setupUrl, invite.orgId);
           subject = 'Urgent: Teams waiting for SignalTrue data — complete setup';
         } else {
           continue;

@@ -7,6 +7,7 @@ const managerInvitationSchema = new mongoose.Schema({
   recipientEmailHash: { type: String, required: true },
   tokenHash: { type: String, required: true, unique: true, index: true },
   expiresAt: { type: Date, required: true },
+  providerMessageId: {type:String,index:true,sparse:true}, providerAcceptedAt: Date,
   usedAt: Date, declinedAt: Date, deliveredAt: Date, attempts: { type: Number, default: 0 },
 }, { timestamps: true });
 managerInvitationSchema.index({ assignmentId: 1, createdAt: -1 });
