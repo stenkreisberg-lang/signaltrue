@@ -29,20 +29,21 @@ afterEach(cleanup);
 
 describe('manager invitation entry point', () => {
   it('lets a first-time manager create a password and then directs them to sign in', async () => {
-    api.post.mockResolvedValue({ data: {} });
+    api.post
+      .mockResolvedValueOnce({ data: { needsPassword: true } })
+      .mockResolvedValueOnce({ data: { email: 'test@example.test' } });
     page();
-    expect(screen.getByText(/1\. samm 2-st/)).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Logi sisse töömeiliga' })).toHaveAttribute(
-      'href',
-      '/login'
-    );
-    expect(screen.queryByRole('button', { name: 'Loo konto' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Esimest korda siin/ }));
+    expect(await screen.findByText(/1\. samm 2-st/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Logi sisse töömeiliga' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Uus parool töömeiliga seotud kontole'), {
       target: { value: 'sample-password' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Loo konto' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Konto on valmis');
+    expect(screen.getByRole('link', { name: 'Logi sisse töömeiliga' })).toHaveAttribute(
+      'href',
+      '/login'
+    );
     expect(api.post).toHaveBeenCalledWith('/manager-intelligence/invitations/claim', {
       token: 'test-invite',
       password: 'sample-password',
@@ -73,4 +74,32 @@ describe('manager invitation entry point', () => {
       expect(sessionStorage.getItem('signaltrue_manager_invite_token')).toBeNull();
     });
   });
+});
+
+it('recovers a pending invitation from a different workspace without claiming or accepting it', async () => {
+  localStorage.setItem('token', 'other-account');
+  localStorage.setItem('orgId', 'other-workspace');
+  api.post
+    .mockRejectedValueOnce({ response: { status: 403 } })
+    .mockResolvedValue({ data: { needsPassword: true } });
+  page();
+  const button = await screen.findByRole('button', { name: 'Vaheta kontot ja jätka' });
+  expect(localStorage.getItem('token')).toBe('other-account');
+  fireEvent.click(button);
+  expect(await screen.findByLabelText('Uus parool töömeiliga seotud kontole')).toBeVisible();
+  expect(localStorage.getItem('token')).toBeNull();
+  expect(localStorage.getItem('orgId')).toBeNull();
+  expect(sessionStorage.getItem('signaltrue_manager_invite_token')).toBe('test-invite');
+  expect(api.post.mock.calls.map(([url]) => url.split('/').pop())).toEqual([
+    'inspect',
+    'entry',
+    'entry',
+  ]);
+});
+
+it('clears expired invitations, preventing a redirect loop on the next login', async () => {
+  api.post.mockRejectedValueOnce({ response: { status: 403 } });
+  page();
+  expect(await screen.findByRole('alert')).toHaveTextContent('See kutse ei kehti enam');
+  expect(sessionStorage.getItem('signaltrue_manager_invite_token')).toBeNull();
 });

@@ -34,7 +34,7 @@ export function secureToken() { return crypto.randomBytes(32).toString('base64ur
 export const normalizeEmail = canonicalEmail;
 export function validateTeamPermission({ user, assignment, team, orgId, teamId, now = new Date() }) {
   if (!user || user.accountStatus !== 'active' || !assignment || !team) return false;
-  if (assignment.status !== 'active' || !assignment.acceptedAt || assignment.revokedAt) return false;
+  if (assignment.reportTeamId || assignment.status !== 'active' || !assignment.acceptedAt || assignment.revokedAt) return false;
   if (team.isActive === false || team.analyticsEnabled === false) return false;
   // HR-approved structure changes immediately invalidate an older manager grant.
   if (team.structure?.source === 'hr' &&

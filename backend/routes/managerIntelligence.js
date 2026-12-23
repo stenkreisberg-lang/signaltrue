@@ -1,4 +1,6 @@
 import { recordDueManagerReviews } from '../services/managerActionReviewService.js';
+import { leadershipDirectory, pairedScope, approvedPair, executiveAccess, pairName, pairedReports } from '../services/leadershipReports.js';
+import { renderWorkPatternBrief28Email } from '../services/workPatternBrief28Email.js';
 import express from 'express';
 import mongoose from 'mongoose';
 import { Resend } from 'resend';
@@ -20,6 +22,39 @@ import { assertScopedManager, createScopedAction, getScopedTeamMeasurements, has
 
 const router = express.Router();
 
+// Validate the live HR appointment on every transition, including password creation.
+async function invitationScope(assignment, invitation) {
+  if (!assignment || id(invitation.reportTeamId) !== id(assignment.reportTeamId)) return null;
+  if (assignment.reportTeamId) {
+    const pair = await approvedPair(assignment);
+    return pair ? {pair} : null;
+  }
+  const team = await Team.findOne({_id:assignment.teamId,orgId:assignment.orgId,
+    isActive:{$ne:false},analyticsEnabled:{$ne:false}}).select('name structure').lean();
+  if (!team || (team.structure?.source === 'hr' &&
+    (!team.structure.verifiedAt || id(team.structure.managerUserId) !== id(assignment.managerUserId)))) return null;
+  return {team};
+}
+
+// The public step returns no mailbox, person, organisation or team identifier.
+router.post('/invitations/entry', async (req,res) => {
+  const token=String(req.body?.token || '');
+  const unavailable=()=>noStore(res).status(403).json({code:'INVITE_UNAVAILABLE'});
+  if(token.length<32 || token.length>256) return unavailable();
+  const invitation=await ManagerInvitation.findOne({tokenHash:hashSecret(token),usedAt:null,
+    declinedAt:null,expiresAt:{$gt:new Date()}}).lean();
+  if(!invitation) return unavailable();
+  const [user,assignment]=await Promise.all([
+    User.findOne({_id:invitation.recipientUserId,orgId:invitation.orgId,
+      accountStatus:{$in:['active','pending']}}).select('email accountStatus').lean(),
+    ManagerAssignment.findOne({_id:invitation.assignmentId,orgId:invitation.orgId,
+      managerUserId:invitation.recipientUserId,status:'invited',revokedAt:null,expiresAt:{$gt:new Date()}}).lean()
+  ]);
+  if(!user || invitation.recipientEmailHash!==hashInvitedEmail(user.email) ||
+     !await invitationScope(assignment,invitation))return unavailable();
+  return noStore(res).json({needsPassword:user.accountStatus==='pending'});
+});
+
 // A directory-synced employee can claim an account only with a high-entropy,
 // single-use token delivered to the HR-approved company mailbox. Claiming the
 // account does not grant any manager access until the user signs in and accepts.
@@ -40,7 +75,7 @@ router.post('/invitations/claim', async (req, res) => {
       managerUserId: invitation.recipientUserId, status: 'invited', revokedAt: null,
       expiresAt: { $gt: new Date() },
     }).lean();
-    if (!assignment) return noStore(res).status(403).json({ message: 'Invitation is no longer authorised' });
+    if (!await invitationScope(assignment, invitation)) return noStore(res).status(403).json({ message: 'Invitation is no longer authorised' });
     const user = await User.findOne({
       _id: invitation.recipientUserId, orgId: invitation.orgId, accountStatus: 'pending',
     });
@@ -48,13 +83,14 @@ router.post('/invitations/claim', async (req, res) => {
     if (invitation.recipientEmailHash !== hashInvitedEmail(user.email)) {
       return noStore(res).status(403).json({ message: 'Invitation identity mismatch' });
     }
+    user.$where = {accountStatus:'pending', orgId:invitation.orgId, email:user.email};
     user.password = password;
     user.accountStatus = 'active';
     await user.save();
     await managerAudit({ orgId: user.orgId, actorUserId: user._id,
       managerUserId: user._id, teamId: assignment.teamId,
       assignmentId: assignment._id, action: 'manager_account_claimed' });
-    return noStore(res).json({ status: 'account_claimed', message: 'Account ready. Sign in with your company email and accept the invitation.' });
+    return noStore(res).json({ status: 'account_claimed', email:user.email, message: 'Account ready. Sign in with your company email and accept the invitation.' });
   } catch (error) {
     console.error('[ManagerInvitation] Claim failed:', error.message);
     return noStore(res).status(500).json({ message: 'Account setup could not be completed' });
@@ -94,16 +130,20 @@ async function sendInvite(email, teamName, token, locale, orgId, inviteId) {
 }
 router.get('/admin/directory',requireAdmin,async(req,res)=>{
   const orgId=req.managerAdmin.orgId;
-  const [users,teams,assignments,policy] = await Promise.all([
+  const [users,teams,assignments,policy,leadership] = await Promise.all([
     User.find({orgId,accountStatus:{$in:['active','pending']},email:{$exists:true,$ne:''}})
       .select('_id name email role accountStatus teamId').sort({name:1}).limit(250).lean(),
     Team.find({orgId,isActive:{$ne:false}}).select('_id name analyticsEnabled').sort({name:1}).lean(),
-    ManagerAssignment.find({orgId}).select('managerUserId teamId status weeklyEmailEnabled exportEnabled activatedAt invitedAt revokedAt').lean(),
+    ManagerAssignment.find({orgId}).select('managerUserId teamId status weeklyEmailEnabled exportEnabled activatedAt invitedAt revokedAt expiresAt reportTeamId').lean(),
     resolveOrgMinimum(orgId),
+    leadershipDirectory(orgId).catch(()=>null),
   ]);
   noStore(res).json({users:users.map(u=>({id:id(u._id),name:u.name,email:u.email,role:u.role,accountStatus:u.accountStatus,teamId:id(u.teamId)})),
     teams:teams.map(t=>({id:id(t._id),name:t.name,analyticsEnabled:t.analyticsEnabled!==false})),
     assignments:assignments.map(a=>({id:id(a._id),managerUserId:id(a.managerUserId),teamId:id(a.teamId),
+      expiresAt:a.expiresAt, reportTeamId:id(a.reportTeamId),
+      ...(leadership && id(a.managerUserId)===leadership.viewer && id(a.teamId)===leadership.anchor
+        ? {leadershipDepartments:leadership.departments} : {}),
       status:a.status,weeklyEmailEnabled:a.weeklyEmailEnabled,exportEnabled:a.exportEnabled,activatedAt:a.activatedAt,invitedAt:a.invitedAt,revokedAt:a.revokedAt})),
     ...policy});
 });
@@ -144,29 +184,47 @@ router.post('/admin/assignments/:assignmentId/invite',requireAdmin,async(req,res
     return noStore(res).status(429).json({message:'Please allow at least one minute between invitations'});
   const [user,team]=await Promise.all([
     User.findOne({_id:assignment.managerUserId,orgId,accountStatus:{$in:['active','pending']}}).select('_id email').lean(),
-    Team.findOne({_id:assignment.teamId,orgId,isActive:{$ne:false},analyticsEnabled:{$ne:false}}).select('name structure').lean(),
+    Team.findOne({_id:assignment.teamId,orgId,isActive:{$ne:false}}).select('name structure analyticsEnabled').lean(),
   ]);
   if(!user?.email||!team)return noStore(res).status(409).json({message:'Recipient is no longer employed or team is inactive'});
   if (team.structure?.source === 'hr' &&
       (!team.structure.verifiedAt || id(team.structure.managerUserId) !== id(assignment.managerUserId)))
     return noStore(res).status(409).json({message:'HR-approved manager identity changed. Reconcile the assignment first.'});
+  let pair=null;
+  if (team.analyticsEnabled===false || assignment.reportTeamId || req.body?.reportTeamId) {
+    const target = req.body?.reportTeamId;
+    if (typeof target!=='string' || !validId(target) ||
+        (assignment.reportTeamId && id(assignment.reportTeamId)!==target))
+      return noStore(res).status(409).json({message:'Review the approved report groups before sending'});
+    pair=pairedScope(await leadershipDirectory(orgId),assignment,target);
+    if(!pair)return noStore(res).status(409).json({message:'Report groups unavailable'});
+    assignment.reportTeamId=target;
+  }
   const policy=await resolveOrgMinimum(orgId);
   const token=secureToken(), tokenHash=hashSecret(token), expires=new Date(Date.now()+7*86400000);
-  // Invalidate previous links when a new invitation is issued.
-  await ManagerInvitation.deleteMany({assignmentId:assignment._id,usedAt:null});
+  // Keep the previous invitation usable if the mail provider rejects a resend.
+  const previous = await ManagerInvitation.distinct('_id',{assignmentId:assignment._id,orgId,usedAt:null});
   const invite=await ManagerInvitation.create({orgId,assignmentId:assignment._id,
     recipientUserId:user._id,recipientEmailHash:hashInvitedEmail(user.email),
-    tokenHash,expiresAt:expires});
+    tokenHash,expiresAt:expires,reportTeamId:assignment.reportTeamId});
   let providerMessageId;
   try {
-    providerMessageId=await sendInvite(user.email,team.name,token,policy.locale,orgId,invite._id);
+    providerMessageId=await sendInvite(user.email,pair?pairName(pair,policy.locale):team.name,token,policy.locale,orgId,invite._id);
   } catch(e) {
     await ManagerInvitation.deleteOne({_id:invite._id});
     return noStore(res).status(503).json({message:'Invitation could not be sent. Verify mail transport.'});
   }
   await ManagerInvitation.updateOne({_id:invite._id,orgId},{$set:{providerMessageId,providerAcceptedAt:new Date()}});
-  assignment.status='invited';assignment.invitedAt=new Date();assignment.lastInviteSentAt=new Date();assignment.expiresAt=expires;
-  await assignment.save();
+  const sentAt=new Date();
+  const changed=await ManagerAssignment.updateOne({_id:assignment._id,orgId,status:assignment.status,
+    lastInviteSentAt:assignment.lastInviteSentAt||null,revokedAt:null},
+    {$set:{status:'invited',invitedAt:sentAt,lastInviteSentAt:sentAt,expiresAt:expires,
+      ...(pair?{reportTeamId:assignment.reportTeamId,weeklyEmailEnabled:false,exportEnabled:false}:{})}});
+  if(!changed.matchedCount){
+    await ManagerInvitation.deleteOne({_id:invite._id,orgId});
+    return noStore(res).status(409).json({message:'Assignment changed while sending'});
+  }
+  if(previous.length) await ManagerInvitation.deleteMany({_id:{$in:previous},assignmentId:assignment._id,orgId,usedAt:null});
   await managerAudit({orgId,actorUserId:req.managerAdmin._id,managerUserId:user._id,
     teamId:assignment.teamId,assignmentId:assignment._id,action:'manager_invitation_sent'});
   noStore(res).json({status:'invited',expiresAt:expires});
@@ -183,41 +241,40 @@ router.post('/admin/assignments/:assignmentId/revoke',requireAdmin,async(req,res
 });
 router.post('/invitations/inspect',async(req,res)=>{
   const user=await loadOrgUser(req),token=String(req.body?.token||'');
-  if(!user||token.length<32)return noStore(res).status(403).json({message:'Sign in using the invited company account'});
+  if(req.user.impersonatedBy||!user||id(req.user.orgId)!==id(user.orgId)||token.length<32)return noStore(res).status(403).json({message:'Sign in using the invited company account'});
   const invitation=await ManagerInvitation.findOne({tokenHash:hashSecret(token),recipientUserId:user._id,
     usedAt:null,declinedAt:null,expiresAt:{$gt:new Date()}}).lean();
   if(!invitation||String(invitation.orgId)!==id(user.orgId)||
     invitation.recipientEmailHash!==hashInvitedEmail(user.email))
     return noStore(res).status(403).json({message:'Invitation unavailable or identity mismatch'});
   const assignment=await ManagerAssignment.findOne({_id:invitation.assignmentId,orgId:user.orgId,
-    managerUserId:user._id,status:'invited',revokedAt:null}).lean();
-  if(!assignment)return noStore(res).status(403).json({message:'Invitation no longer authorized'});
-  const team=await Team.findOne({_id:assignment.teamId,orgId:user.orgId,isActive:{$ne:false}}).select('name').lean();
-  if(!team)return noStore(res).status(403).json({message:'Team no longer active'});
+    managerUserId:user._id,status:'invited',revokedAt:null,expiresAt:{$gt:new Date()}}).lean();
+  const scope=await invitationScope(assignment,invitation);
+  if(!scope)return noStore(res).status(403).json({message:'Invitation no longer authorized'});
   const {locale}=await resolveOrgMinimum(user.orgId);
-  noStore(res).json({teamName:team.name,expiresAt:invitation.expiresAt,locale,
+  noStore(res).json({teamName:scope.pair?pairName(scope.pair,locale):scope.team.name,expiresAt:invitation.expiresAt,locale,
     termsVersion:MANAGER_TERMS_VERSION,purpose:locale==='et' ? 'Tiimi töökorraldust kirjeldavad koondnäitajad' : 'Aggregate team work patterns',
-    restrictions:locale==='et' ? 'Ligipääs kehtib ainult määratud tiimile. Üksikisiku sisu ei kuvata. Kehtivad andmekatvuse nõuded' : 'Access is limited to your assigned team. Source coverage and privacy thresholds apply'});
+    restrictions:scope.pair ? (locale==='et'?'Näed ainult nende kahe rühma koondandmeid':'You can view only aggregate results for these two groups') : locale==='et' ? 'Ligipääs kehtib ainult määratud tiimile. Üksikisiku sisu ei kuvata. Kehtivad andmekatvuse nõuded' : 'Access is limited to your assigned team. Source coverage and privacy thresholds apply'});
 });
 router.post('/invitations/respond',async(req,res)=>{
   const user=await loadOrgUser(req),token=String(req.body?.token||''),accept=req.body?.accept===true;
-  if(!user||token.length<32)return noStore(res).status(403).json({message:'Invited verified account required'});
+  if(req.user.impersonatedBy||!user||id(req.user.orgId)!==id(user.orgId)||token.length<32)return noStore(res).status(403).json({message:'Invited verified account required'});
   const filter={tokenHash:hashSecret(token),recipientUserId:user._id,recipientEmailHash:hashInvitedEmail(user.email),
     orgId:user.orgId,usedAt:null,declinedAt:null,expiresAt:{$gt:new Date()}};
   const invitation=await ManagerInvitation.findOne(filter);
   if(!invitation)return noStore(res).status(403).json({message:'Invitation unavailable'});
   const assignment=await ManagerAssignment.findOne({_id:invitation.assignmentId,orgId:user.orgId,
     managerUserId:user._id,status:'invited',revokedAt:null,expiresAt:{$gt:new Date()}});
-  const team=assignment?await Team.findOne({_id:assignment.teamId,orgId:user.orgId,isActive:{$ne:false}}):null;
-  if(!assignment||!team)return noStore(res).status(403).json({message:'Authorization no longer active'});
-  if (team.structure?.source === 'hr' &&
-      (!team.structure.verifiedAt || id(team.structure.managerUserId) !== id(assignment.managerUserId)))
-    return noStore(res).status(403).json({message:'HR-approved team manager changed'});
+  if(!assignment || id(assignment.reportTeamId)!==id(invitation.reportTeamId) ||
+    (accept && !await invitationScope(assignment,invitation)))
+    return noStore(res).status(403).json({message:'Authorization no longer active'});
   const marked=await ManagerInvitation.findOneAndUpdate(filter,{$set:accept?{usedAt:new Date()}:{declinedAt:new Date()}});
   if(!marked)return noStore(res).status(409).json({message:'Invitation already used'});
   const when=new Date();
   const status=accept?'active':'declined';
-  const updated=await ManagerAssignment.findOneAndUpdate({_id:assignment._id,status:'invited',revokedAt:null,expiresAt:{$gt:when}},
+  const updated=await ManagerAssignment.findOneAndUpdate({_id:assignment._id,orgId:user.orgId,managerUserId:user._id,
+    teamId:assignment.teamId,reportTeamId:assignment.reportTeamId||null,
+    status:'invited',revokedAt:null,lastInviteSentAt:assignment.lastInviteSentAt||null,expiresAt:{$gt:when}},
     {$set:{status,...(accept?{acceptedAt:when,activatedAt:when,expiresAt:null,acceptedTermsVersion:MANAGER_TERMS_VERSION}:{weeklyEmailEnabled:false})}},
     {new:true});
   if(!updated)return noStore(res).status(409).json({message:'Authorization changed; contact HR'});
@@ -231,8 +288,10 @@ router.get('/me/teams',async(req,res)=>{
   const [teams,config,pilot]=await Promise.all([
     loadManagerRoster(req),resolveOrgMinimum(user.orgId),pilotWorkloadConfig(user.orgId),
   ]);
+  const access = !req.user.impersonatedBy && id(req.user.orgId)===id(user.orgId)
+    ? await executiveAccess(user,pilot) : null;
   noStore(res).json({teams,locale:config.locale,
-    ...(pilot && !req.user.impersonatedBy ? {pilotWorkload:{teams: true, executive:pilot.executiveUserId===id(user._id)}} : {})});
+    ...(pilot && !req.user.impersonatedBy ? {pilotWorkload:{teams: true, executive:!!access, paired:!!access?.scope}} : {})});
 });
 router.patch('/me/preferences',async(req,res)=>{
   const user=await loadOrgUser(req);
@@ -273,8 +332,15 @@ router.get('/me/leadership-workload', async (req, res) => {
   if (!user || id(req.user.orgId) !== id(user.orgId))
     return res.status(403).json({ message: 'Not authorized' });
   const config = await pilotWorkloadConfig(user.orgId);
-  if (!config || config.executiveUserId !== id(user._id))
-    return res.status(403).json({ message: 'Not authorized' });
+  const access=await executiveAccess(user,config);
+  if(!access)return res.status(403).json({ message: 'Not authorized' });
+  if(access.scope){
+    const {locale}=await resolveOrgMinimum(user.orgId);
+    const reports=await pairedReports(access.assignment,access.scope,locale,new Date());
+    return res.json({reports:reports.map(({teamName,weekly})=>({
+      teamName,html:weekly ? renderWorkPatternBrief28Email(weekly,{teamName,embedded:false,hideLink:true}).html : null
+    }))});
+  }
   return res.json(await loadPilotWorkload({ orgId: user.orgId, config, viewerId: user._id }));
 });
 router.get('/teams/:teamId/workload', async (req, res) => {

@@ -1,3 +1,4 @@
+import { approvedPair, pairedReports } from './leadershipReports.js';
 import { buildAssignedWeeklyReport } from './workPatternBrief28.js';
 import { renderWorkPatternBrief28Email } from './workPatternBrief28Email.js';
 import { reportingMinimum } from '../utils/reportingMinimum.js';
@@ -97,7 +98,7 @@ export function managerWeeklyPackage(snapshot,link) {
    html:'<!doctype html><html lang="'+(snapshot.locale==='et'?'et':'en')+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0">'+
     parts.map(p=>p.fragment).join('')+missing+'</body></html>'};
 }
-export function projectCurrentManagerDigest({record,user,assignments,teams,now=new Date()}){
+export function projectCurrentManagerDigest({record,user,assignments,teams,pairedIds=new Set(),now=new Date()}){
  const period=managerDigestWeekRange(record?.weekKey);
  const snapshot=record?.digestSnapshot;
  if(!period||!snapshot||!['sent','delivered'].includes(record.status)||
@@ -110,8 +111,11 @@ export function projectCurrentManagerDigest({record,user,assignments,teams,now=n
    return Boolean(assignment?.acceptedAt &&
      Number.isFinite(+new Date(assignment.acceptedAt)) &&
      +new Date(assignment.acceptedAt)<=+new Date(record.sentAt) &&
-     validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
-       orgId:user.orgId,teamId:scope.teamId,now}));
+     (scope.reportTeamId
+       ? pairedIds.has(id(assignment)) && id(assignment.teamId)===id(scope.teamId) &&
+         id(assignment.reportTeamId)===id(scope.reportTeamId) && ['heads','department'].includes(scope.reportSection)
+       : validateTeamPermission({user,assignment,team:byTeam.get(id(scope.teamId)),
+         orgId:user.orgId,teamId:scope.teamId,now})));
  };
  const teamReports=snapshot.teams.map((scope,index)=>({...scope,index})).filter(valid).map(({teamName,findings,figures,weekly,index})=>({
    ...(isAssignedReport(weekly) && weekly.groups[0].plan && managerReportWeek(now,weekly.timezone)===record.weekKey ?
@@ -140,7 +144,12 @@ export async function readManagerDigest({user,weekKey}){
    Team.find({_id:{$in:scopes.map(s=>s.teamId)},orgId:user.orgId})
      .select('_id orgId isActive analyticsEnabled structure').lean(),
  ]);
- return projectCurrentManagerDigest({record,user,assignments,teams});
+ const pairedIds=new Set();
+ for(const assignment of assignments){
+   if(assignment.reportTeamId && (!assignment.expiresAt || assignment.expiresAt>new Date()) &&
+     user.accountStatus==='active' && await approvedPair(assignment))pairedIds.add(id(assignment));
+ }
+ return projectCurrentManagerDigest({record,user,assignments,teams,pairedIds});
 }
 export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options={}) {
  if(process.env.MANAGER_INTELLIGENCE_EMAIL_ENABLED!=='true'&&!options.forceDryRun)
@@ -163,6 +172,15 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   }).select('digestSnapshot sentAt decisions').lean() : null;
   const eligible=[],acceptedIds=[],missingIds=[],missingScopes=[];
   for(const scope of scopes){
+   if(scope.reportTeamId){
+     const pair=rolling && await approvedPair(scope);
+     if(!pair)continue;
+     for(const report of await pairedReports(scope,pair,config.locale,now,previous)){
+       if(report.weekly){eligible.push(report);acceptedIds.push(id(scope))}
+       else {missingScopes.push(report);missingIds.push(id(scope))}
+     }
+     continue;
+   }
    const team=await Team.findOne({_id:scope.teamId,orgId,isActive:{$ne:false}}).select('_id orgId name isActive metadata analyticsEnabled structure').lean();
    if(!validateTeamPermission({user,assignment:scope,team,orgId,teamId:scope.teamId,now}))continue;
    let prepared;
@@ -204,6 +222,12 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   ]);
   const byTeam = new Map(currentTeams.map(t=>[id(t),t]));
   const validIds = new Set(still.filter(s=>validateTeamPermission({user:recipient,assignment:s,team:byTeam.get(id(s.teamId)),orgId,teamId:s.teamId,now:new Date()})).map(s=>id(s)));
+  for(const item of still){
+    const original=scopes.find(s=>id(s)===id(item));
+    if(item.reportTeamId && id(item.reportTeamId)===id(original?.reportTeamId) &&
+       id(item.teamId)===id(original?.teamId) && +item.acceptedAt===+original.acceptedAt &&
+       await approvedPair(item))validIds.add(id(item));
+  }
   if(!accountAccess(activeOrg).canAccessFeatures || !recipient?.email || recipient.email!==user.email || [...acceptedIds,...missingIds].some(a=>!validIds.has(a))){
    await ManagerReportDelivery.updateOne({_id:claim._id},{$set:{status:'cancelled',lastErrorCode:'scope_changed'}});
    results.push({managerUserId,status:'scope_changed'});continue;
@@ -212,7 +236,7 @@ export async function deliverManagerDigestsForOrg(orgId, now=new Date(), options
   const packet=rolling?managerWeeklyPackage(snapshot,link):null;
   const digest=packet?.html||renderManagerWeeklyDigest({reportWeek:weekKey,snapshot,link});
   try{
-   const html=await supplement(digest,orgId,'manager',config.locale,config.timezone,eligible.map(s=>s.teamId),now);
+   const html=eligible.some(t=>t.reportTeamId) ? digest : await supplement(digest,orgId,'manager',config.locale,config.timezone,eligible.map(s=>s.teamId),now);
    const resend=new Resend(process.env.RESEND_API_KEY);
    const result=await resend.emails.send({from:'SignalTrue <brief@signaltrue.ai>',to:recipient.email,
     ...(packet?{attachments:packet.attachments}:{}),

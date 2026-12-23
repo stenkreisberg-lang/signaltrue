@@ -535,6 +535,58 @@ export default function ManagerTeamDashboard() {
   );
 }
 
+function LeadershipReports({ et }) {
+  const [reports, setReports] = useState(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/manager-intelligence/me/leadership-workload')
+      .then(({ data }) => {
+        if (active) setReports(data.reports || []);
+      })
+      .catch(() => {
+        if (active) setReports([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [retry]);
+  if (!reports) return <p role="status">{et ? 'Laadin aruandeid…' : 'Loading reports…'}</p>;
+  if (!reports.length)
+    return (
+      <button
+        className={control}
+        onClick={() => {
+          setReports(null);
+          setRetry((v) => v + 1);
+        }}
+      >
+        {et ? 'Aruandeid ei saanud avada. Proovi uuesti' : 'Reports unavailable. Retry'}
+      </button>
+    );
+  return reports.map(({ teamName, html }, index) => (
+    <section key={index} className={panel}>
+      <h2 className="text-xl font-bold">{teamName}</h2>
+      {html ? (
+        <iframe
+          title={teamName}
+          sandbox=""
+          srcDoc={html}
+          className="mt-3 w-full border-0"
+          style={{ height: '78vh' }}
+        />
+      ) : (
+        <p>
+          {et
+            ? 'Koondaruande jaoks pole piisavalt andmeid.'
+            : 'Insufficient data for a group report.'}
+        </p>
+      )}
+    </section>
+  ));
+}
+
 function CurrentManagerDashboard() {
   const { hash } = useLocation();
   const [teams, setTeams] = useState(null),
@@ -603,13 +655,17 @@ function CurrentManagerDashboard() {
     const target = hash === '#actions' ? details.querySelector('#actions') || details : details;
     target.scrollIntoView?.({ block: 'start' });
   }, [hash, selected, teams]);
-  const heading = pilot?.executive
+  const heading = pilot?.paired
     ? et
-      ? 'Ettevõtte ülevaade'
-      : 'Company overview'
-    : et
-      ? 'Minu tiim'
-      : 'My team';
+      ? 'Osakonnajuhtide ja tiimi aruanded'
+      : 'Department head and team reports'
+    : pilot?.executive
+      ? et
+        ? 'Ettevõtte ülevaade'
+        : 'Company overview'
+      : et
+        ? 'Minu tiim'
+        : 'My team';
   const teamSelect = team ? (
     <label>
       {et ? 'Tiim' : 'Team'}{' '}
@@ -637,15 +693,19 @@ function CurrentManagerDashboard() {
           <h1 className="text-3xl font-bold">{heading}</h1>
           {!pilot?.executive && team && <p className="mt-1 text-slate-600">{team.name}</p>}
         </header>
-        {pilot?.executive && (
-          <>
-            <PilotWorkload executive locale={locale} />
-            {canExploreCollaboration && (
-              <Link className={control} to="/app/work-network">
-                {et ? 'Vaata tiimide koostööd' : 'Explore team collaboration'}
-              </Link>
-            )}
-          </>
+        {pilot?.paired ? (
+          <LeadershipReports et={et} />
+        ) : (
+          pilot?.executive && (
+            <>
+              <PilotWorkload executive locale={locale} />
+              {canExploreCollaboration && (
+                <Link className={control} to="/app/work-network">
+                  {et ? 'Vaata tiimide koostööd' : 'Explore team collaboration'}
+                </Link>
+              )}
+            </>
+          )
         )}
         {failed ? (
           <p role="alert">

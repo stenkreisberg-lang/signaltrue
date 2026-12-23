@@ -15,6 +15,22 @@ const assignmentKey = (teamId, managerId) => JSON.stringify([teamId, managerId])
 
 function InvitationAction({ assignment, manager, tr, sending, blocked, onInvite }) {
   if (!manager) return null;
+  if (
+    assignment?.leadershipDepartments ||
+    assignment?.reportTeamId ||
+    (assignment?.status === 'invited' && Date.parse(assignment.expiresAt) <= Date.now())
+  ) {
+    return (
+      <Link className="text-sm font-semibold underline" to={invitePage}>
+        {assignment.leadershipDepartments || assignment.reportTeamId
+          ? tr(
+              'Review department head reports and invitation',
+              'Kontrolli osakonnajuhtide aruandeid ja kutset'
+            )
+          : tr('Expired. Review and resend', 'Kutse aegus. Kontrolli ja saada uuesti')}
+      </Link>
+    );
+  }
   if (assignment?.status === 'pending') {
     return (
       <div className="flex flex-wrap items-center gap-2">

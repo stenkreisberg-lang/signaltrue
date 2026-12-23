@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 
 const digestScopeSchema = new mongoose.Schema({
+  reportTeamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team' },
+  reportSection: { type:String, enum:['heads','department'] },
   assignmentId: { type: mongoose.Schema.Types.ObjectId, required: true },
   teamId: { type: mongoose.Schema.Types.ObjectId, required: true },
 }, { _id: false });

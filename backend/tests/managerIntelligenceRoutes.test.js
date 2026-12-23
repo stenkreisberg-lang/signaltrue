@@ -24,7 +24,8 @@ async function employee(orgId,teamId,email,role='viewer'){
 }
 beforeAll(async()=>{
  process.env.JWT_SECRET=SECRET;
- mongod=await MongoMemoryServer.create();
+ // Allow cold CI workers time to start. Tests use loopback TCP only.
+ mongod=await MongoMemoryServer.create({instance:{launchTimeout:60000,args:['--nounixsocket']}});
  await mongoose.connect(mongod.getUri());
  router=(await import('../routes/managerIntelligence.js')).default;
  app=express();app.use(express.json());app.use('/api/manager-intelligence',router);
@@ -247,4 +248,116 @@ describe('opt-in pilot workload views', () => {
   await User.updateOne({_id:executive._id},{$set:{accountStatus:'pending'}});
   await request(app).get(execPath).set(bearer(executive)).expect(403);
  });
+});
+
+test('one-person leadership appointment invites only the approved pair, checks consent, privacy and revocation',async()=>{
+ const {Resend}=await import('resend');
+ const {deliverManagerDigestsForOrg,readManagerDigest,managerReportWeek}=await import('../services/managerWeeklyDeliveryService.js');
+ const transport=jest.spyOn(Resend.prototype,'post').mockResolvedValue({data:{id:'local-only'}});
+ const env={...process.env};
+ process.env.RESEND_API_KEY='local-test-only';
+ try{
+  const org=await Organization.create({name:'Paired test',settings:{rollingWorkPatternBriefEnabled:true,reportLanguage:'et'},
+    pilot:{isActive:true,endDate:new Date(Date.now()+30*86400000)}});
+  const orgId=org._id;
+  const anchor=await Team.create({orgId,name:'Director only',analyticsEnabled:false});
+  const department=await Team.create({orgId,name:'Administratsioon',analyticsEnabled:true,operationalTeamEligible:true});
+  const admin=await employee(orgId,department.id,'hr-pair@example.com','hr_admin');
+  const staff=await employee(orgId,department.id,'staff-pair@example.com');
+  const exec=await User.create({orgId,name:'Director',email:'director@example.com',teamId:anchor.id,role:'team_member',accountStatus:'pending'});
+  const approve=async(team,u)=>Team.updateOne({_id:team._id},{$set:{structure:{source:'hr',verifiedBy:admin._id,verifiedAt:new Date(),managerUserId:u._id}}});
+  await approve(anchor,exec);
+  await Organization.updateOne({_id:orgId},{$set:{'settings.pilotWorkload':{enabled:true,executiveUserId:exec._id}}});
+  const participants=[admin,staff,exec];
+  for(const name of ['First','Second']){
+    const team=await Team.create({orgId,name,operationalTeamEligible:true,analyticsEnabled:true});
+    const manager=await employee(orgId,team.id,name+'@example.com');
+    await approve(team,manager);
+    participants.push(manager);
+  }
+  const assignment=await ManagerAssignment.create({orgId,managerUserId:exec._id,teamId:anchor.id,invitedBy:admin._id,status:'pending'});
+  const root='/api/manager-intelligence',path=root+'/admin/assignments/'+assignment.id,view=root+'/me/leadership-workload';
+  const directory=await request(app).get(root+'/admin/directory').set(bearer(admin)).expect(200);
+  expect(directory.body.assignments[0].leadershipDepartments).toEqual([{id:department.id,name:department.name}]);
+  await request(app).post(path+'/invite').set(bearer(admin)).send({}).expect(409);
+  await request(app).post(path+'/invite').set(bearer(admin)).send({reportTeamId:String(oid())}).expect(409);
+  await request(app).post(path+'/invite').set(bearer(admin)).send({reportTeamId:participants[3].teamId.toString()}).expect(409);
+  expect(transport).not.toHaveBeenCalled();
+  await request(app).post(path+'/invite').set(bearer(admin)).send({reportTeamId:department.id}).expect(200);
+  const html=transport.mock.calls[0][1].html;
+  expect(html).toContain('Osakonnajuhid + Administratsioon');
+  expect(html).not.toContain('Director only');
+  const token=html.match(/#token=([\w-]+)/)[1];
+  await request(app).post(root+'/invitations/entry').send({token}).expect(200,{needsPassword:true});
+  await request(app).post(root+'/invitations/inspect').set(bearer(staff)).send({token}).expect(403);
+  await request(app).post(root+'/invitations/claim').send({token,password:'password-for-test-only'}).expect(200)
+    .then(r=>expect(r.body.email).toBe(exec.email));
+  await request(app).post(root+'/invitations/entry').send({token}).expect(200,{needsPassword:false});
+  await request(app).get(view).set(bearer(exec)).expect(403);
+  await request(app).post(root+'/invitations/inspect').set(bearer(exec)).send({token}).expect(200)
+    .then(r=>expect(r.body.teamName).toBe('Osakonnajuhid + Administratsioon'));
+  await request(app).post(root+'/invitations/respond').set(bearer(exec)).send({token,accept:true}).expect(200);
+  await request(app).post(root+'/invitations/entry').send({token}).expect(403);
+  await request(app).get(root+'/me/teams').set(bearer(exec)).expect(200)
+    .then(r=>expect(r.body).toMatchObject({teams:[],pilotWorkload:{executive:true,paired:true}}));
+  await request(app).get(root+'/teams/'+anchor.id+'/trends').set(bearer(exec)).expect(403);
+  await request(app).get(root+'/teams/'+department.id+'/trends').set(bearer(exec)).expect(403);
+  const timestamp=new Date(+completedReportingWeek().periodStart+10*3600000);
+  for (const [i,u] of participants.entries()){
+    await WorkEvent.create({orgId,teamId:u.teamId,actorUserId:u._id,eventType:'meeting',source:'microsoft-outlook',
+      timestamp,externalId:'pair-'+u.id,metadata:{durationMinutes:[60,60,480,120,120][i],attendeeCount:3}});
+  }
+  const live=await request(app).get(view).set(bearer(exec)).expect(200);
+  expect(live.body.reports.map(r=>r.teamName)).toEqual(['Osakonnajuhid','Administratsioon']);
+  expect(live.body.reports.every(r=>r.html?.includes('html'))).toBe(true);
+  for (const u of participants) expect(JSON.stringify(live.body)).not.toContain(u.id);
+  const current=await ManagerAssignment.findById(assignment.id);
+  expect(current.weeklyEmailEnabled).toBe(false);
+  await request(app).patch(path+'/permissions').set(bearer(admin)).send({weeklyEmailEnabled:true}).expect(200);
+  const now=new Date();
+  const result=await deliverManagerDigestsForOrg(orgId,now,{forceDryRun:true});
+  expect(result.results[0]).toMatchObject({eligible:2,suppressed:0,status:'dry_run'});
+  const {approvedPair,pairedReports}=await import('../services/leadershipReports.js');
+  const reports=await pairedReports(current,await approvedPair(current),'et',now);
+  expect(reports.map(t=>t.weekly.groups[0].metrics.find(m=>m.key==='meeting_hours').current)).toEqual([2,1]);
+  const Delivery=(await import('../models/managerReportDelivery.js')).default;
+  const weekKey=managerReportWeek(now);
+  await Delivery.create({managerUserId:exec._id,orgId,sentAt:now,weekKey,status:'sent',digestSnapshot:{protectedMinimum:2,locale:'et',teams:reports,missingScopes:[]}});
+  const user=await User.findById(exec.id).lean();
+  expect((await readManagerDigest({user,weekKey})).teams).toHaveLength(2);
+  await User.updateOne({_id:staff._id},{$set:{accountStatus:'inactive'}});
+  await request(app).get(view).set(bearer(exec)).expect(403);
+  expect(await readManagerDigest({user,weekKey})).toBeNull();
+  await User.updateOne({_id:staff._id},{$set:{accountStatus:'active'}});
+  await request(app).post(path+'/revoke').set(bearer(admin)).expect(200);
+  await request(app).get(view).set(bearer(exec)).expect(403);
+  expect(await readManagerDigest({user,weekKey})).toBeNull();
+  expect(transport).toHaveBeenCalledTimes(1);
+ }finally{transport.mockRestore();process.env=env}
+});
+
+test('resend preserves the current link on provider failure and retires it only on success',async()=>{
+ const {Resend}=await import('resend');
+ const transport=jest.spyOn(Resend.prototype,'post').mockResolvedValueOnce({error:{message:'unavailable'}})
+   .mockResolvedValue({data:{id:'local-only'}});
+ const env={...process.env};
+ process.env.RESEND_API_KEY='local-test-only';
+ try{
+  const org=await Organization.create({name:'Resend test'});
+  const orgId=org._id;
+  const team=await Team.create({orgId,name:'Operations'});
+  const hr=await employee(orgId,team.id,'hr-resend@example.com','hr_admin');
+  const user=await employee(orgId,team.id,'manager-resend@example.com');
+  const expiresAt=new Date(Date.now()+86400000);
+  const a=await ManagerAssignment.create({orgId,managerUserId:user.id,teamId:team.id,invitedBy:hr.id,status:'invited',expiresAt});
+  const token='prior-invitation-'.repeat(3);
+  await ManagerInvitation.create({orgId,recipientUserId:user.id,recipientEmailHash:hashInvitedEmail(user.email),tokenHash:hashSecret(token),assignmentId:a.id,expiresAt});
+  const send=()=>request(app).post('/api/manager-intelligence/admin/assignments/'+a.id+'/invite').set(bearer(hr));
+  const check=()=>request(app).post('/api/manager-intelligence/invitations/entry').send({token});
+  await send().expect(503);
+  await check().expect(200,{needsPassword:false});
+  await send().expect(200);
+  await check().expect(403);
+  expect(await ManagerInvitation.countDocuments({assignmentId:a.id})).toBe(1);
+ }finally{transport.mockRestore();process.env=env}
 });

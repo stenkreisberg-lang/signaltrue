@@ -7,12 +7,15 @@ import { Input } from '../components/ui/input';
 import { Activity } from 'lucide-react';
 
 const Login = () => {
-  const [email, setEmail] = useState('');
+  const { state } = useLocation();
+  const invite = Boolean(sessionStorage.getItem('signaltrue_manager_invite_token'));
+  const [email, setEmail] = useState<string>(
+    invite && typeof state?.invitedEmail === 'string' ? state.invitedEmail : ''
+  );
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { state } = useLocation();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +108,13 @@ const Login = () => {
           <h1 className="text-lead font-bold mb-2">Welcome back</h1>
           <p className="text-muted-foreground mb-6">Sign in to your account</p>
 
+          {invite && (
+            <Link to="/app/manager/invite" className="mb-4 block text-sm font-semibold underline">
+              {sessionStorage.getItem('signaltrue_invite_language') === 'et'
+                ? 'Tagasi kutse juurde'
+                : 'Return to invitation'}
+            </Link>
+          )}
           {error && (
             <div className="mb-4 p-3 bg-destructive/10 border border-destructive/20 rounded-control text-destructive text-caption">
               {error}
