@@ -24,7 +24,8 @@ async function employee(orgId,teamId,email,role='viewer'){
 }
 beforeAll(async()=>{
  process.env.JWT_SECRET=SECRET;
- mongod=await MongoMemoryServer.create();
+ // Allow cold CI workers time to start. Tests use loopback TCP only.
+ mongod=await MongoMemoryServer.create({instance:{launchTimeout:60000,args:['--nounixsocket']}});
  await mongoose.connect(mongod.getUri());
  router=(await import('../routes/managerIntelligence.js')).default;
  app=express();app.use(express.json());app.use('/api/manager-intelligence',router);
