@@ -582,6 +582,7 @@ export async function buildAssignedWeeklyReport({
   locale,
   prior,
   priorStatus,
+  departmentHeads,
 }) {
   const org = await rollingBriefOrg(orgId);
   if (!org || !teamId || !managerUserId) return null;
@@ -589,7 +590,10 @@ export async function buildAssignedWeeklyReport({
   const { people, managerIds } = await workloadRoster(orgId, org);
   const team = people.filter(
     (p) =>
-      id(p.teamId) === id(teamId) && !managerIds.has(id(p._id)) && id(p._id) !== id(managerUserId)
+      id(p._id) !== id(managerUserId) &&
+      (departmentHeads
+        ? managerIds.has(id(p._id)) && departmentHeads.has(id(p._id))
+        : id(p.teamId) === id(teamId) && !managerIds.has(id(p._id)))
   );
   if (team.length < minimum) return null;
   const ids = team.map((p) => id(p._id));
@@ -602,13 +606,13 @@ export async function buildAssignedWeeklyReport({
   const { periodEnd } = completedReportingWeek(now, timezone);
   const weeks = rollingReportingWeeks(periodEnd, timezone, 8);
   const [events, calendarContext, mail] = await Promise.all([
-    readEvents(orgId, weeks, ids, teamId),
+    readEvents(orgId, weeks, ids, departmentHeads ? undefined : teamId),
     availabilityContext(org, team, weeks, schedule),
     readMailSeries(orgId, {
-      teamId,
+      teamId: departmentHeads ? undefined : teamId,
       memberIds: ids,
       weeks,
-      excludeManagers: true,
+      excludeManagers: !departmentHeads,
       captureBasis: true,
     }),
   ]);

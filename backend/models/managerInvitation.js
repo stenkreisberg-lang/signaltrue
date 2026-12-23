@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 const managerInvitationSchema = new mongoose.Schema({
+  reportTeamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team' },
   orgId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
   assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'ManagerAssignment', required: true, index: true },
   recipientUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },

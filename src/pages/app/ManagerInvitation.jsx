@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
+import { clearStoredSession } from '../../utils/authContext';
 const KEY = 'signaltrue_manager_invite_token';
 export default function ManagerInvitation() {
   const navigate = useNavigate();
@@ -15,7 +16,10 @@ export default function ManagerInvitation() {
   const tr = (en, et) => (language === 'et' ? et : en);
   const [password, setPassword] = useState('');
   const [claimed, setClaimed] = useState(false);
-  const [newAccount, setNewAccount] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [signedIn, setSignedIn] = useState(() => Boolean(localStorage.getItem('token')));
+  const [step, setStep] = useState('checking');
+  const [attempt, setAttempt] = useState(0);
   const [token] = useState(() => {
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const value = fragment.get('token');
@@ -26,37 +30,81 @@ export default function ManagerInvitation() {
     }
     return value || sessionStorage.getItem(KEY) || '';
   });
+  function forgetInvite() {
+    sessionStorage.removeItem(KEY);
+    sessionStorage.removeItem('signaltrue_invite_language');
+  }
+  function switchAccount() {
+    clearStoredSession();
+    localStorage.removeItem('impersonation_token');
+    localStorage.removeItem('impersonation_org');
+    setSignedIn(false);
+    setError('');
+    setInvite(null);
+    setStep('checking');
+  }
   useEffect(() => {
-    if (!token) {
-      return;
-    }
-    if (!localStorage.getItem('token')) return;
+    if (!token) return;
     let alive = true;
-    api
-      .post('/manager-intelligence/invitations/inspect', { token })
-      .then((r) => {
-        if (alive) {
-          setInvite(r.data);
-          if (r.data.locale) setLanguage(r.data.locale);
+    async function check() {
+      try {
+        if (signedIn) {
+          try {
+            const { data } = await api.post('/manager-intelligence/invitations/inspect', { token });
+            if (!alive) return;
+            setInvite(data);
+            if (data.locale) setLanguage(data.locale);
+            setStep('accept');
+            return;
+          } catch (e) {
+            if (!alive) return;
+            if (e.response?.status === 401) {
+              switchAccount();
+              return;
+            }
+            if (e.response?.status !== 403) throw e;
+          }
         }
-      })
-      .catch((e) => {
-        if (alive) setError(e.response?.data?.message || 'Invitation is unavailable');
-      });
+        const { data } = await api.post('/manager-intelligence/invitations/entry', { token });
+        if (!alive) return;
+        setStep(signedIn ? 'wrong-account' : data.needsPassword ? 'setup' : 'login');
+      } catch (e) {
+        if (!alive) return;
+        if (e.response?.status === 403) {
+          forgetInvite();
+          setStep('unavailable');
+        } else setStep('retry');
+      }
+    }
+    check();
     return () => {
       alive = false;
     };
-  }, [token]);
+  }, [token, signedIn, attempt]);
   const claim = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await api.post('/manager-intelligence/invitations/claim', { token, password });
+      const response = await api.post('/manager-intelligence/invitations/claim', {
+        token,
+        password,
+      });
+      setLoginEmail(response.data.email || '');
+      setStep('login');
       setClaimed(true);
       setPassword('');
     } catch (e) {
-      setError(e.response?.data?.message || 'Account setup was unsuccessful');
+      if (e.response?.status === 409) {
+        setStep('login');
+        setPassword('');
+      } else if (e.response?.status === 403) {
+        forgetInvite();
+        setStep('unavailable');
+      } else
+        setError(
+          tr('Account setup failed. Please try again.', 'Konto loomine ebaõnnestus. Proovi uuesti.')
+        );
     } finally {
       setBusy(false);
     }
@@ -66,12 +114,22 @@ export default function ManagerInvitation() {
     setError('');
     try {
       await api.post('/manager-intelligence/invitations/respond', { token, accept });
-      sessionStorage.removeItem(KEY);
-      sessionStorage.removeItem('signaltrue_invite_language');
+      forgetInvite();
       if (accept) navigate('/app/manager');
       else navigate('/dashboard');
     } catch (e) {
-      setError(e.response?.data?.message || 'Could not update invitation');
+      if ([401, 403, 409].includes(e.response?.status)) {
+        setInvite(null);
+        setStep('checking');
+        setSignedIn(Boolean(localStorage.getItem('token')));
+        setAttempt((v) => v + 1);
+      } else
+        setError(
+          tr(
+            'Could not update invitation. Try again.',
+            'Kutse kinnitamine ebaõnnestus. Proovi uuesti.'
+          )
+        );
     } finally {
       setBusy(false);
     }
@@ -92,7 +150,54 @@ export default function ManagerInvitation() {
               'Kutse link puudub. Palu personalijuhil saata uus kutse.'
             )}
           </p>
-        ) : !localStorage.getItem('token') ? (
+        ) : step === 'wrong-account' ? (
+          <section className="mt-4 space-y-4">
+            <p role="alert">
+              {tr(
+                'You are signed in with a different account. Switch accounts to continue with the address this invitation was sent to.',
+                'Oled sisse logitud teise kontoga. Jätkamiseks vaheta kontot ja kasuta töömeili, kuhu kutse saabus.'
+              )}
+            </p>
+            <button
+              type="button"
+              className="rounded-lg bg-slate-900 px-5 py-3 font-semibold text-white"
+              onClick={switchAccount}
+            >
+              {tr('Switch account and continue', 'Vaheta kontot ja jätka')}
+            </button>
+            <button
+              type="button"
+              className="block underline"
+              onClick={() => {
+                forgetInvite();
+                navigate('/dashboard', { replace: true });
+              }}
+            >
+              {tr('Keep current account and exit', 'Jätka praeguse kontoga ja sulge kutse')}
+            </button>
+          </section>
+        ) : step === 'unavailable' ? (
+          <p role="alert" className="mt-4">
+            {tr(
+              'This invitation is no longer available. Open the latest link or ask HR for a new one.',
+              'See kutse ei kehti enam. Ava uusim kutse või palu personalijuhil saata uus kutse.'
+            )}
+          </p>
+        ) : step === 'retry' ? (
+          <button
+            type="button"
+            className="mt-4 underline"
+            onClick={() => {
+              setStep('checking');
+              setAttempt((v) => v + 1);
+            }}
+          >
+            {tr(
+              'Could not check the invitation. Retry',
+              'Kutset ei saanud kontrollida. Proovi uuesti'
+            )}
+          </button>
+        ) : step === 'setup' || step === 'login' ? (
           <div className="mt-4 space-y-4">
             <p className="text-sm font-semibold text-slate-700">
               {tr(
@@ -115,29 +220,21 @@ export default function ManagerInvitation() {
                 )}
               </p>
             )}
-            <Link
-              to="/login"
-              className="inline-block rounded-lg bg-slate-900 px-5 py-3 font-semibold text-white"
-            >
-              {tr('Sign in with work email', 'Logi sisse töömeiliga')}
-            </Link>
-            {!claimed && (
+            {step === 'login' && (
+              <Link
+                to="/login"
+                state={{ invitedEmail: loginEmail }}
+                className="inline-block rounded-lg bg-slate-900 px-5 py-3 font-semibold text-white"
+              >
+                {tr('Sign in with work email', 'Logi sisse töömeiliga')}
+              </Link>
+            )}
+            {step === 'setup' && (
               <div className="border-t border-slate-200 pt-3">
-                <button
-                  type="button"
-                  aria-expanded={newAccount}
-                  aria-controls="manager-create-account"
-                  className="font-semibold text-blue-800 underline"
-                  onClick={() => setNewAccount((open) => !open)}
-                >
-                  {tr('First time? Create a password', 'Esimest korda siin? Loo parool')}
-                </button>
-                <form
-                  id="manager-create-account"
-                  hidden={!newAccount}
-                  onSubmit={claim}
-                  className="mt-3 space-y-3"
-                >
+                <h2 className="font-semibold">
+                  {tr('Create a password for this invitation', 'Loo kutse jaoks parool')}
+                </h2>
+                <form onSubmit={claim} className="mt-3 space-y-3">
                   <label className="block text-sm font-semibold">
                     {tr(
                       'New password for your invited company account',
@@ -154,6 +251,9 @@ export default function ManagerInvitation() {
                       className="mt-2 block w-full rounded-lg border p-3"
                     />
                   </label>
+                  <p className="text-sm">
+                    {tr('Use 12 to 128 characters.', 'Parool peab olema 12–128 märki pikk.')}
+                  </p>
                   <button
                     type="submit"
                     disabled={busy || password.length < 12}
@@ -218,11 +318,7 @@ export default function ManagerInvitation() {
         ) : null}
         {error && (
           <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-            {language === 'et'
-              ? error.includes('password')
-                ? 'Kontrolli parooli. Parool peab olema vähemalt 12 märki pikk.'
-                : 'Kutset ei saanud kasutada. Kontrolli, kas oled õige töömeiliga sisse logitud ja kutse veel kehtib.'
-              : error}
+            {error}
           </p>
         )}
       </div>

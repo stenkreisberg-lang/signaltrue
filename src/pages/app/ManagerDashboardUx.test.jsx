@@ -122,3 +122,30 @@ describe('role landing and workload scope', () => {
     );
   });
 });
+
+it('shows only the two approved group reports for a paired executive appointment', async () => {
+  api.get.mockImplementation(async (url) => ({
+    data: url.endsWith('/me/teams')
+      ? {
+          locale: 'et',
+          teams: [],
+          pilotWorkload: { teams: true, executive: true, paired: true },
+        }
+      : url.endsWith('/deliveries')
+        ? { deliveries: [] }
+        : {
+            reports: [
+              { teamName: 'Osakonnajuhid', html: '<p>First</p>' },
+              { teamName: 'Administratsioon', html: '<p>Second</p>' },
+            ],
+          },
+  }));
+  render(
+    <MemoryRouter>
+      <ManagerTeamDashboard />
+    </MemoryRouter>
+  );
+  expect(await screen.findByTitle('Osakonnajuhid')).toHaveAttribute('sandbox', '');
+  expect(screen.getByTitle('Administratsioon')).toHaveAttribute('sandbox', '');
+  expect(screen.queryByText('Kogu organisatsioon')).not.toBeInTheDocument();
+});

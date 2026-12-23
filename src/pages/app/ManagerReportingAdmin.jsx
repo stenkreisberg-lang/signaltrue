@@ -30,6 +30,7 @@ export default function ManagerReportingAdmin() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [targets, setTargets] = useState({});
 
   const load = useCallback(async () => {
     try {
@@ -75,7 +76,10 @@ export default function ManagerReportingAdmin() {
   const employees = directory?.users || [];
   const teams = directory?.teams || [];
   const assignments = directory?.assignments || [];
-  const count = (status) => assignments.filter((item) => item.status === status).length;
+  const expiredInvite = (a) =>
+    a.status === 'invited' && a.expiresAt && Date.parse(a.expiresAt) <= Date.now();
+  const count = (status) =>
+    assignments.filter((item) => (expiredInvite(item) ? 'expired' : item.status) === status).length;
   const teamsWithoutManagers = structure?.teams?.filter((item) => !item.formalManagerUserId) || [];
   const employee = employees.find((u) => u.id === person);
   const selectedTeam = teams.find((t) => t.id === team);
@@ -116,9 +120,13 @@ export default function ManagerReportingAdmin() {
         );
     }
   };
-  const send = (id) =>
+  const send = (id, reportTeamId) =>
     run(
-      () => api.post('/manager-intelligence/admin/assignments/' + id + '/invite'),
+      () =>
+        api.post(
+          '/manager-intelligence/admin/assignments/' + id + '/invite',
+          reportTeamId ? { reportTeamId } : undefined
+        ),
       tr(
         'Seven-day invitation sent to the nominated company email. Team access starts only after acceptance.',
         'Kutse anti e-posti teenusele edastamiseks. Kutse kehtib seitse päeva. Juhi ligipääs algab pärast kutse vastuvõtmist.'
@@ -166,6 +174,7 @@ export default function ManagerReportingAdmin() {
                 ['pending', tr('Prepared, not sent', 'Kutse saatmata')],
                 ['invited', tr('Awaiting acceptance', 'Ootab vastuvõtmist')],
                 ['active', tr('Accepted and active', 'Ligipääs aktiivne')],
+                ...(count('expired') ? [['expired', tr('Expired', 'Aegunud')]] : []),
               ].map(([status, label]) => (
                 <div key={status} className="rounded-lg border border-slate-200 px-3 py-2">
                   <dt>{label}</dt>
@@ -259,6 +268,10 @@ export default function ManagerReportingAdmin() {
                     'Oota enne uue kutse saatmist vähemalt minut.',
                   'Invitation could not be sent. Verify mail transport.':
                     'Kutset ei saanud saata. Kontrolli e-posti teenust.',
+                  'Review the approved report groups before sending':
+                    'Kontrolli enne saatmist mõlema rühma koosseisu.',
+                  'Report groups unavailable':
+                    'Rühmade andmed on muutunud. Laadi leht uuesti ja kontrolli rühmade koosseisu.',
                   'Recipient is no longer employed or team is inactive':
                     'Töötaja või tiim ei ole enam aktiivne.',
                 }[error] ||
@@ -420,6 +433,16 @@ export default function ManagerReportingAdmin() {
           {assignments.map((a) => {
             const u = employees.find((x) => x.id === a.managerUserId);
             const assignedTeam = teams.find((x) => x.id === a.teamId);
+            const paired = Array.isArray(a.leadershipDepartments);
+            const target =
+              a.reportTeamId ||
+              targets[a.id] ||
+              (a.leadershipDepartments?.length === 1 ? a.leadershipDepartments[0].id : '');
+            const eligibleTarget = a.leadershipDepartments?.find((d) => d.id === target);
+            const expired = expiredInvite(a);
+            const canSend = paired
+              ? Boolean(eligibleTarget)
+              : !a.reportTeamId && assignedTeam?.analyticsEnabled !== false;
             return (
               <div key={a.id} className="rounded-lg border border-slate-200 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -431,30 +454,92 @@ export default function ManagerReportingAdmin() {
                       · {assignedTeam?.name || tr('Inactive team', 'Mitteaktiivne tiim')}
                     </p>
                     <p className="mt-1 text-xs text-slate-600">
-                      {a.status === 'active'
-                        ? tr('Accepted and active', 'Kutse vastu võetud, ligipääs aktiivne')
-                        : a.status === 'invited'
-                          ? tr('Invitation pending acceptance', 'Kutse ootab vastuvõtmist')
-                          : a.status === 'pending'
-                            ? tr(
-                                'Prepared, invitation not yet sent',
-                                'Määramine ette valmistatud, kutse saatmata'
-                              )
-                            : a.status === 'revoked'
-                              ? tr('Access revoked', 'Ligipääs tühistatud')
-                              : a.status === 'declined'
-                                ? tr('Invitation declined', 'Kutsest keeldutud')
-                                : a.status === 'expired'
-                                  ? tr('Invitation expired', 'Kutse aegunud')
-                                  : tr('Status unavailable', 'Seisund teadmata')}
+                      {expired
+                        ? tr(
+                            'Invitation expired. Send a new link.',
+                            'Kutse on aegunud. Saada uus link.'
+                          )
+                        : a.status === 'active'
+                          ? tr('Accepted and active', 'Kutse vastu võetud, ligipääs aktiivne')
+                          : a.status === 'invited'
+                            ? tr('Invitation pending acceptance', 'Kutse ootab vastuvõtmist')
+                            : a.status === 'pending'
+                              ? tr(
+                                  'Prepared, invitation not yet sent',
+                                  'Määramine ette valmistatud, kutse saatmata'
+                                )
+                              : a.status === 'revoked'
+                                ? tr('Access revoked', 'Ligipääs tühistatud')
+                                : a.status === 'declined'
+                                  ? tr('Invitation declined', 'Kutsest keeldutud')
+                                  : a.status === 'expired'
+                                    ? tr('Invitation expired', 'Kutse aegunud')
+                                    : tr('Status unavailable', 'Seisund teadmata')}
                       {a.invitedAt
                         ? tr(' · Sent ', ' · Saadetud ') +
                           new Date(a.invitedAt).toLocaleDateString(et ? 'et-EE' : 'en-GB')
                         : ''}
                     </p>
+                    {a.status === 'invited' && a.expiresAt && !expired && (
+                      <p className="text-sm">
+                        {tr('Valid until ', 'Kehtib kuni ')}
+                        {new Date(a.expiresAt).toLocaleString(et ? 'et-EE' : 'en-GB', {
+                          timeZone: directory.timezone || 'UTC',
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </p>
+                    )}
+                    {paired && (
+                      <div className="mt-2 space-y-2 text-sm">
+                        <p className="font-semibold">
+                          {tr(
+                            'Separate reports for department heads and the selected team',
+                            'Eraldi aruanded osakonnajuhtide ja valitud tiimi kohta'
+                          )}
+                        </p>
+                        <p>
+                          {tr(
+                            'The executive’s own team stays excluded.',
+                            'Juhi enda tiimi andmeid ei kuvata.'
+                          )}
+                        </p>
+                        {a.leadershipDepartments.length > 0 &&
+                        !a.reportTeamId &&
+                        a.status === 'pending' ? (
+                          <label>
+                            {tr('Additional team', 'Lisatiim')}
+                            <select
+                              className={field}
+                              disabled={busy}
+                              value={target}
+                              onChange={(e) =>
+                                setTargets((prev) => ({ ...prev, [a.id]: e.target.value }))
+                              }
+                            >
+                              <option value="">{tr('Select a team', 'Vali tiim')}</option>
+                              {a.leadershipDepartments.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : eligibleTarget ? (
+                          <p>{eligibleTarget.name}</p>
+                        ) : (
+                          <p>
+                            {tr(
+                              'Check group membership and eligibility.',
+                              'Kontrolli rühmade koosseisu ja aruandluse tingimusi.'
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {assignedTeam?.analyticsEnabled === false && (
+                    {!paired && assignedTeam?.analyticsEnabled === false && (
                       <p className="text-sm text-amber-800">
                         {tr(
                           'Team analytics are disabled. Review this team before inviting.',
@@ -462,20 +547,18 @@ export default function ManagerReportingAdmin() {
                         )}
                       </p>
                     )}
-                    {assignedTeam &&
-                      assignedTeam.analyticsEnabled !== false &&
-                      ['pending', 'invited'].includes(a.status) && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className={secondary}
-                          onClick={() => send(a.id)}
-                        >
-                          {a.status === 'invited'
-                            ? tr('Resend invitation', 'Saada kutse uuesti')
-                            : tr('Send invitation', 'Saada kutse')}
-                        </button>
-                      )}
+                    {assignedTeam && canSend && ['pending', 'invited'].includes(a.status) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className={secondary}
+                        onClick={() => send(a.id, paired ? target : undefined)}
+                      >
+                        {a.status === 'invited'
+                          ? tr('Resend invitation', 'Saada kutse uuesti')
+                          : tr('Send invitation', 'Saada kutse')}
+                      </button>
+                    )}
                     {a.status !== 'revoked' && (
                       <button
                         type="button"
@@ -499,15 +582,17 @@ export default function ManagerReportingAdmin() {
                       />
                       {tr('Weekly email subscription', 'Tiimi nädalaaruanne e-postiga')}
                     </label>
-                    <label className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(a.exportEnabled)}
-                        disabled={busy}
-                        onChange={(e) => permission(a.id, 'exportEnabled', e.target.checked)}
-                      />
-                      {tr('Allow scoped PDF export', 'Luba tiimiaruande PDF-i allalaadimine')}
-                    </label>
+                    {!a.reportTeamId && (
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(a.exportEnabled)}
+                          disabled={busy}
+                          onChange={(e) => permission(a.id, 'exportEnabled', e.target.checked)}
+                        />
+                        {tr('Allow scoped PDF export', 'Luba tiimiaruande PDF-i allalaadimine')}
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
